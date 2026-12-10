@@ -6,6 +6,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Glade</title>
         <item>
+            <title>0.5.1</title>
+            <pubDate>Thu, 10 Dec 2026 17:21:21 -0600</pubDate>
+            <link>https://github.com/dlev02/Glade/releases/tag/v0.5.1</link>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>0.5.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+- **A new icon.** Glade is now a curious little hedgehog peering through his monocle. He sits on a light background in light mode and a dark one in dark mode, and follows your Mac's icon style.
+]]></description>
+            <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.5.1/Glade-0.5.1.zip" length="18352466" type="application/octet-stream" sparkle:edSignature="T96CK9b+ICKf+jS2nyuhasf1SLVV4oaWylBWlg8HT5mngovtnJ+oPOfqVx/9yg4stiy9CzqSaaplf360uzpSBA=="/>
+        </item>
+        <item>
             <title>0.5.0</title>
             <pubDate>Sat, 21 Nov 2026 01:18:36 -0600</pubDate>
             <link>https://github.com/dlev02/Glade/releases/tag/v0.5.0</link>
@@ -59,52 +71,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 ]]></description>
             <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.4.1/Glade-0.4.1.zip" length="15269058" type="application/octet-stream" sparkle:edSignature="ppdBxteplh+IhJNspDaw2nHjOATDTTvZuZStdil2WTe00ifd5Pwl9cqRc4vBMvgr9iU36vWNa9xGDbyMPAwrDg=="/>
         </item>
-        <item>
-            <title>0.4.0</title>
-            <pubDate>Thu, 12 Nov 2026 22:35:01 -0600</pubDate>
-            <link>https://github.com/dlev02/Glade/releases/tag/v0.4.0</link>
-            <sparkle:version>7</sparkle:version>
-            <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[
-### Network
-
-- A new **Network** section answers "is it my Wi-Fi, my internet, or the service?" It draws your connection from this Mac to your router, your provider and the internet, each with its latency, so a slow hop stands out, and leads with a plain verdict such as "Uploads are making everything wait" or "Your Wi-Fi signal is weak here".
-- **Latency** updates every second while the section is open, like the ping graph in a call app. **Wi-Fi** shows the signal, band, channel and link rate.
-- **Test Speed** runs macOS's own speed test when you ask. It tells you first how much data it will use, then how much slower your line gets when it's busy, and whether that's good enough for calls, 4K and game streaming.
-- **Using the Network** lists the apps sending and receiving the most, now and today, and Performance gains a Network column.
-- **Data Used** counts what this Mac used today, this week and this month, by day, app and network, while Glade is open.
-- To tell your networks apart by name, macOS asks for Location access the first time. Everything else works without it.
-- **Settings > Network** turns the section off, changes the host latency is measured against, and sets how long a speed test runs.
-
-### Your router
-
-- On an AT&T gateway, **Your Network** shows whether your internet line is up and lists the devices on your network with their signal, without a password.
-- You can add the gateway's Device Access Code. Glade checks it by signing in and keeps it in your Keychain, where no AI ever sees it.
-
-### Little Snitch
-
-- Import a Little Snitch backup on Network, and Glade points out rules that let anything through, duplicates, conflicts, rules for apps you've removed, and ones unused for a year.
-- **Review with Assistant** explains what to tidy. **Save Cleaned Backup…** writes your backup without the rules it suggested deleting, ready for Little Snitch's own Restore from Backup, which saves your current rules first. The review also names Little Snitch's filters for doing it by hand.
-- Glade only reads the file you choose. It never touches Little Snitch itself.
-
-### The Assistant remembers
-
-- It follows the conversation, so "and the other one?" or "is it safe to quit that?" is answered in the light of what came before. **New Conversation** starts afresh.
-- When an answer learns something lasting, such as your internet provider or a problem that keeps coming back, it offers **Remember**. Your notes go with every question after that, and you can change them in **Settings > Assistant**.
-- **Settings > Protection > Always clear**: name an app you no longer use, and its leftovers and caches are ticked whenever you clean. Leftovers go to the Trash. Personal files, installed apps and anything that can't come back never are, and unattended cleans leave these rules out.
-
-### Command line and AI agents
-
-- `glade network` says where a slowdown is, with the readings behind it. `glade network watch` follows latency second by second and names what was busiest at each spike. `glade network check www.netflix.com` tells a slow service from a slow connection. Also `glade network usage`, `apps`, `router` and `test`, which says how much data it would use before you confirm.
-- `glade littlesnitch` imports, reviews and writes a cleaned backup; `glade notes` and `glade rules` manage what the Assistant remembers and always clears; `glade ask --continue` follows on from your last question.
-- Coding agents connected to Glade get the same tools. They see verdicts, numbers and app names, never your network's name, addresses or device names.
-]]></description>
-            <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.4.0/Glade-0.4.0.zip" length="15266322" type="application/octet-stream" sparkle:edSignature="YHhylYF0n85oHcQN45Ja0N1dYW3Or5WfqCXt+cMIm/G1o1AH035k32PDEzbF1g6WuAdKO2AE/kHlSCCUA1INAQ=="/>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: aFuEyax+an59gDcOlrJUCCppPPJ+02hbPXkL1j4eG6LHgrvY7bem13vy6iGnauqlG7pB4tlbGy8lphNhOkOvAA==
-length: 10252
+edSignature: 8j/uP5J5YI1EjsUUFvKy7POQo3heHZTM3SkRg852xV4D+cT7mKEs4zVyyvGG1SseU4fyEv+fs4JTBJuSoCCYDQ==
+length: 6865
 -->
