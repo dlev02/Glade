@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-10
+
+- **A new icon.** Glade is now a curious little hedgehog peering through his monocle. He sits on a light background in light mode and a dark one in dark mode, and follows your Mac's icon style.
+
 ## 0.5.0 — 2026-11-20
 
 ### The Assistant can do what it suggests
