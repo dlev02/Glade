@@ -100,7 +100,7 @@ The update is still verified against the signing key, so this exercises everythi
 ## What the script needs on this Mac
 
 - The Developer ID Application certificate, in the login Keychain. The team is set at the top of the script, or with `GLADE_TEAM`.
-- The notarization key stored by `asc auth login`. No credentials are kept in this repository.
+- The notarization key stored by `asc auth login`. No credentials are kept in this repository. Apple sometimes takes an hour or more to notarize; the script keeps waiting for Apple's answer (up to four hours) after `asc` itself stops at `ASC_TIMEOUT`, so let it run.
 - The Sparkle signing key (above), with its public half in `App/Info.plist`.
 - `uvx`, which runs `dmgbuild` for the install window. The window's layout is `script/dmg_settings.py` and its background is `Resources/DMG/background.png` and `background@2x.png`, drawn by `script/make_dmg_background.swift`. The wash is a middle green so the icon names read in both light and dark Finder windows.
 

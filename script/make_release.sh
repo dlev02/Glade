@@ -114,12 +114,35 @@ for local_path in "$HOME/" "$PWD/"; do
   if strings "$app/Contents/MacOS/Glade" | grep -qF "$local_path"; then die "the executable contains a local path ($local_path)"; fi
 done
 
+# Apple's notary service usually answers in minutes but can take an hour or more. asc
+# stops waiting at ASC_TIMEOUT; when it does, find the submission and keep waiting for
+# Apple's verdict rather than giving up on a submission that may still be accepted.
+notary_status() {
+  asc notarization list --limit 20 --output json 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+want_id, want_name = sys.argv[1], sys.argv[2]
+for item in json.load(sys.stdin).get("data", []):
+  if item["id"] == want_id or (not want_id and item["attributes"].get("name") == want_name):
+    print(item["id"], item["attributes"]["status"]); break
+' "$1" "$2"
+}
+
 notarize() {
   local result="$out/notary-${1:t}.json"
-  asc notarization submit --file "$1" --wait --output json >"$result" || true
+  ASC_TIMEOUT="${ASC_TIMEOUT:-30m}" asc notarization submit --file "$1" --wait --output json >"$result" || true
   local verdict; verdict=$(plutil -extract data.attributes.status raw "$result" 2>/dev/null || print unknown)
+  local id; id=$(plutil -extract data.id raw "$result" 2>/dev/null || print "")
+  if [[ "$verdict" != (Accepted|Invalid|Rejected) ]]; then
+    local found
+    for _ in {1..240}; do
+      found=$(notary_status "$id" "${1:t}")
+      [[ -n "$found" ]] && { id=${found%% *}; verdict=${found#* }; }
+      [[ "$verdict" == (Accepted|Invalid|Rejected) ]] && break
+      print "  $(date +%H:%M) Apple is still notarizing ${1:t} (${id:-not found yet}: $verdict)"
+      sleep 60
+    done
+  fi
   if [[ "$verdict" != "Accepted" ]]; then
-    local id; id=$(plutil -extract data.id raw "$result" 2>/dev/null || print "")
     [[ -n "$id" ]] && asc notarization log --id "$id" || true
     die "notarizing ${1:t} came back $verdict"
   fi
