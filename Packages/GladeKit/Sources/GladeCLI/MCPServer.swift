@@ -248,6 +248,29 @@ enum MCPTools {
       ]).text
     },
     MCPTool(
+      name: "glade_usage",
+      description: "Show what is taking up the whole disk, folder by folder (including everything outside known caches). Uses the last cached measurement by default when available; pass refresh:true to measure fresh (about 20–45 seconds). Protected folders are stepped around and counted in unmeasuredBytes.",
+      schema: #"{"type":"object","properties":{"refresh":{"type":"boolean","description":"Measure the disk again instead of returning the cached breakdown."},"depth":{"type":"integer","description":"How many folder levels to return (1–3, default 2)."}},"additionalProperties":false}"#,
+      readOnly: true
+    ) { arguments in
+      let refresh = arguments["refresh"]?.bool ?? false
+      let maxDepth = min(3, max(1, arguments["depth"]?.int ?? 2))
+      var usage = refresh ? nil : DiskUsageMeter.loadLast()
+      if usage == nil {
+        usage = await DiskUsageMeter.measure()
+        if let usage { DiskUsageMeter.save(usage) }
+      }
+      guard let usage else { throw MCPFailure(message: "Couldn’t measure disk usage.") }
+      func trim(_ node: UsageNode, depth: Int) -> UsageNode {
+        var copy = node
+        copy.children = depth >= maxDepth ? [] : node.children.map { trim($0, depth: depth + 1) }
+        return copy
+      }
+      var trimmed = usage
+      trimmed.areas = usage.areas.map { trim($0, depth: 1) }
+      return JSONFiles.string(trimmed)
+    },
+    MCPTool(
       name: "glade_guide",
       description: "The full briefing on what Glade does, its safety rules and how to use it well.",
       schema: noArguments, readOnly: true

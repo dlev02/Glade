@@ -20,11 +20,19 @@ public enum Guide {
     - **Removal is reversible where it matters.** Rebuildable things are deleted outright; everything else goes to the Trash. `glade undo` puts a clean’s Trash items back.
     - **Apps are quit politely.** `glade quit` asks an app to quit, so it can prompt about unsaved work. `--force` exists; use it only when the person explicitly asks.
 
+    ## Quick root-cause check
+
+    ```
+    glade diagnose --json             # one-shot diagnosis: CPU/GPU drivers (incl. system & compilers), memory pressure, Spotlight indexing hotspots, sleep blockers, APFS snapshots, storage summary
+    ```
+
+    Start with `glade diagnose` (or MCP `glade_diagnose`) whenever asked why the Mac is slow, hot, loud, draining battery, or running out of disk. It catches root causes individual tables miss, such as Spotlight re-indexing tens of thousands of files in volatile developer/agent folders, `swift-frontend` or `WindowServer` pinning CPU/GPU, or staged macOS update snapshots holding disk blocks.
+
     ## Storage
 
     ```
-    glade scan --json                 # what’s reclaimable, by category; read-only (30–60 s)
-    glade usage --json                # the whole disk, folder by folder; read-only (about a minute)
+    glade scan --json                 # what’s reclaimable, by category; read-only
+    glade usage --json                # the whole disk, folder by folder (MCP: glade_usage); read-only
     glade plan --level careful --json # what that level would remove; read-only
     glade clean --level careful       # dry run: shows exactly what would happen
     glade clean --level careful --confirm

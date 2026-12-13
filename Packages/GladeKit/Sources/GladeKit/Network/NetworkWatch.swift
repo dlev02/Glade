@@ -82,8 +82,8 @@ public struct NetworkWatch: Codable, Sendable, Equatable {
             while !Task.isCancelled {
               let started = ContinuousClock.now
               await collector.traffic(await TrafficReader.now(seconds: 2, sampler: sampler))
-              // At least two seconds a pass, even when nettop fails at once.
-              try? await Task.sleep(until: started + .seconds(2))
+              // Sample for two seconds every four seconds so nettop isn’t running nonstop.
+              try? await Task.sleep(until: started + .seconds(4))
             }
           }
           group.addTask {

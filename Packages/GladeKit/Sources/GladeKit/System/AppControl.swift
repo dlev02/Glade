@@ -20,7 +20,8 @@ public enum AppControlError: Error, LocalizedError, Equatable {
     case .systemApp(let name): "\(name) is part of macOS and isn’t quit by \(Brand.name)."
     case .isGlade: "\(Brand.name) doesn’t quit itself."
     case .notAnApp(let name): "\(name) is a process, not an app, so it can’t be asked to quit."
-    case .relaunchFailed(let name, let reason): "\(name) quit but couldn’t be reopened: \(reason)"
+    case .relaunchFailed(let name, let reason):
+      "\(name) quit but couldn’t be reopened: \(reason.trimmingCharacters(in: CharacterSet(charactersIn: ". \n\t")))"
     case .notRestartable(let name): "\(name) isn’t a macOS helper that’s using far more memory than usual, so \(Brand.name) leaves it alone."
     }
   }
@@ -85,19 +86,41 @@ public enum AppControl {
       Log.info(.system, "Relaunch \(app.name): didn’t quit, not reopened")
       return result
     }
-    do {
-      let configuration = NSWorkspace.OpenConfiguration()
-      configuration.activates = false
-      let reopened = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-      result.relaunchedPID = reopened.processIdentifier
-      result.seconds = Date().timeIntervalSince(started)
-      result.message = "\(app.name) was relaunched."
-      Log.info(.system, "Relaunch \(app.name): reopened as pid \(reopened.processIdentifier) in \(String(format: "%.1f", result.seconds))s")
-      return result
-    } catch {
-      Log.warning(.system, "Relaunch \(app.name): reopening failed: \(error.localizedDescription)")
-      throw AppControlError.relaunchFailed(app.name, reason: error.localizedDescription)
+    // Wait for LaunchServices and multi-process helpers (browsers, Electron apps) to finish
+    // tearing down the old session; reopening immediately races LaunchServices with -10810.
+    await waitForLaunchServicesTeardown(pid: app.pid)
+    try? await Task.sleep(for: .milliseconds(350))
+
+    var lastError: Error?
+    for attempt in 1...3 {
+      let launchURL = Self.resolveLaunchURL(preferred: url, bundleID: app.bundleID)
+      do {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        let reopened = try await NSWorkspace.shared.openApplication(at: launchURL, configuration: configuration)
+        result.relaunchedPID = reopened.processIdentifier
+        result.seconds = Date().timeIntervalSince(started)
+        result.message = "\(app.name) was relaunched."
+        Log.info(.system, "Relaunch \(app.name): reopened as pid \(reopened.processIdentifier) in \(String(format: "%.1f", result.seconds))s (attempt \(attempt))")
+        return result
+      } catch {
+        lastError = error
+        Log.warning(.system, "Relaunch \(app.name): attempt \(attempt) failed: \(error.localizedDescription)")
+        // If LaunchServices already brought up a fresh instance despite returning an error, treat it as reopened.
+        if let running = Self.freshRunningInstance(bundleID: app.bundleID, bundleURL: launchURL, excluding: app.pid) {
+          result.relaunchedPID = running.processIdentifier
+          result.seconds = Date().timeIntervalSince(started)
+          result.message = "\(app.name) was relaunched."
+          Log.info(.system, "Relaunch \(app.name): found running pid \(running.processIdentifier) after attempt \(attempt)")
+          return result
+        }
+        if attempt < 3 {
+          try? await Task.sleep(for: .milliseconds(800))
+        }
+      }
     }
+    let reason = lastError?.localizedDescription ?? "an unexpected error occurred"
+    throw AppControlError.relaunchFailed(app.name, reason: reason)
   }
 
   // MARK: Resolution
@@ -208,5 +231,33 @@ public enum AppControl {
 
   private static func isAlive(_ pid: pid_t) -> Bool {
     kill(pid, 0) == 0 || errno == EPERM
+  }
+
+  /// Waits briefly until LaunchServices drops the exited pid from `runningApplications`.
+  private static func waitForLaunchServicesTeardown(pid: pid_t, timeout: TimeInterval = 1.5) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      let stillListed = NSWorkspace.shared.runningApplications.contains { $0.processIdentifier == pid && !$0.isTerminated }
+      if !stillListed { return }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+  }
+
+  /// Prefers the original app bundle when it still exists, falling back to LaunchServices
+  /// by bundle identifier in case an in-place updater moved or replaced the bundle.
+  private static func resolveLaunchURL(preferred: URL, bundleID: String?) -> URL {
+    if FileManager.default.fileExists(atPath: preferred.path) { return preferred }
+    if let bundleID, let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+      return found
+    }
+    return preferred
+  }
+
+  private static func freshRunningInstance(bundleID: String?, bundleURL: URL, excluding oldPID: pid_t) -> NSRunningApplication? {
+    NSWorkspace.shared.runningApplications.first { app in
+      guard app.processIdentifier > 0, app.processIdentifier != oldPID, !app.isTerminated else { return false }
+      if let bundleID, app.bundleIdentifier == bundleID { return true }
+      return app.bundleURL?.standardizedFileURL == bundleURL.standardizedFileURL
+    }
   }
 }

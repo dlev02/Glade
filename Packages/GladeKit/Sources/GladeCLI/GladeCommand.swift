@@ -14,7 +14,7 @@ public struct GladeCommand: AsyncParsableCommand {
       cloud folders) are never read. Run `\(Brand.cli) guide` for a briefing written for AI agents.
       """,
     version: Brand.version,
-    subcommands: [Doctor.self, Scan.self, Usage.self, Plan.self, Clean.self, Installed.self, Uninstall.self, Undo.self, Receipts.self, Protect.self, Config.self, Categories.self, Logs.self, Report.self, MCP.self, Guidance.self,
+    subcommands: [Doctor.self, Diagnose.self, Scan.self, Usage.self, Plan.self, Clean.self, Installed.self, Uninstall.self, Undo.self, Receipts.self, Protect.self, Config.self, Categories.self, Logs.self, Report.self, MCP.self, Guidance.self,
       Status.self, Processes.self, Apps.self, Simulators.self, Context.self, Suggest.self, Relieve.self, Quit.self,
       Battery.self, Energy.self, Awake.self, Sleeps.self, Network.self, LittleSnitch.self,
       Advise.self, Ask.self, Notes.self, Rules.self, Runs.self, Providers.self, Prompt.self, Show.self, Snapshot.self,

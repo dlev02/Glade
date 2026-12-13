@@ -7,6 +7,13 @@ extension MCPTools {
 
   static let system: [MCPTool] = [
     MCPTool(
+      name: "glade_diagnose",
+      description: "One-shot root-cause diagnosis of this Mac: top CPU and GPU drivers (including system processes and compilers), memory pressure, leaking macOS helpers, idle simulators, Spotlight indexing hotspots in volatile dev/agent folders, sleep blockers, APFS local snapshots, and storage summary. Call this first whenever asked why the Mac is slow, hot, loud, draining battery, or running out of disk.",
+      schema: none, readOnly: true
+    ) { _ in
+      JSONFiles.string(await SystemDiagnosis.collect())
+    },
+    MCPTool(
       name: "glade_status",
       description: "This Mac right now: processor load, memory used and memory pressure, graphics load, free disk space, thermal state and power. Cheap; call it freely.",
       schema: none, readOnly: true

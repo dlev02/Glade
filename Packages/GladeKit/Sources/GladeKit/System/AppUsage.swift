@@ -94,9 +94,9 @@ public enum AppGrouper {
 
   /// Command-line tools that always get their own row, even when an app started them.
   static let standaloneTools: Set<String> = [
-    "node", "bun", "deno", "python", "python3", "ruby", "java", "claude", "codex", "ollama", "llama-server",
-    "xcodebuild", "swift-frontend", "swift-build", "swift", "clang", "ld", "cargo", "rustc", "go", "docker",
-    "qemu-system-aarch64", "gradle", "esbuild", "tsc", "vite",
+    "node", "bun", "deno", "python", "python3", "uv", "ruby", "java", "claude", "codex", "antigravity", "ollama", "llama-server",
+    "xcodebuild", "swift-frontend", "swift-build", "swift", "sourcekit-lsp", "clang", "clangd", "ld", "cargo", "rustc", "rust-analyzer",
+    "go", "gopls", "docker", "qemu-system-aarch64", "gradle", "esbuild", "tsc", "tsserver", "vite", "chrome-headless-shell",
   ]
 
   public static func group(

@@ -59,6 +59,24 @@ public enum MacDescription {
         if app.windowCount == 0, app.kind == .app { notes.append("no windows") }
         lines.append("\(app.name) | \(Format.bytes(app.memoryBytes)) | \(Int(app.cpuPercent))% | \(app.gpuPercent.map { "\(Int($0))%" } ?? "-") | \(notes.joined(separator: ", "))")
       }
+      let busyCPU = apps.filter { $0.cpuPercent >= 15 }.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(8)
+      if !busyCPU.isEmpty {
+        lines.append("")
+        lines.append("BUSIEST ON PROCESSOR RIGHT NOW")
+        for app in busyCPU {
+          let note = ProcessGuide.note(for: app)?.caption.map { " (\($0))" } ?? ""
+          lines.append("\(app.name)\(note) | \(Int(app.cpuPercent.rounded()))% CPU | \(Format.bytes(app.memoryBytes))")
+        }
+      }
+      let busyGPU = apps.filter { ($0.gpuPercent ?? 0) >= 5 }.sorted { ($0.gpuPercent ?? 0) > ($1.gpuPercent ?? 0) }.prefix(6)
+      if !busyGPU.isEmpty {
+        lines.append("")
+        lines.append("BUSIEST ON GRAPHICS RIGHT NOW")
+        for app in busyGPU {
+          let note = ProcessGuide.note(for: app)?.caption.map { " (\($0))" } ?? ""
+          lines.append("\(app.name)\(note) | \(Int((app.gpuPercent ?? 0).rounded()))% GPU")
+        }
+      }
     }
     if let battery { lines += describe(battery) }
     if let network { lines += describe(network: network, history: networkHistory) }
