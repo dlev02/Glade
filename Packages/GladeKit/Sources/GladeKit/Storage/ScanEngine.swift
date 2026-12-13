@@ -108,11 +108,13 @@ public struct ScanContext: Sendable {
   public let cancel: CancelFlag
   public let progress: @Sendable (ScanProgress) -> Void
   private let limiter: Limiter
+  private let measureCache: MeasureCache
 
   public init(
     config: GladeConfig, protection: Protection? = nil, home: String = NSHomeDirectory(),
     now: Date = Date(), running: RunningApps = .current(), cancel: CancelFlag = CancelFlag(),
-    concurrency: Int = 6, progress: @escaping @Sendable (ScanProgress) -> Void = { _ in }
+    concurrency: Int = min(16, max(8, ProcessInfo.processInfo.activeProcessorCount)),
+    progress: @escaping @Sendable (ScanProgress) -> Void = { _ in }
   ) {
     self.config = config
     self.protection = protection ?? Protection(config: config, home: home)
@@ -122,12 +124,29 @@ public struct ScanContext: Sendable {
     self.cancel = cancel
     self.progress = progress
     limiter = Limiter(concurrency)
+    measureCache = MeasureCache()
   }
 
   /// Measures paths off the main thread, a few at a time, at background priority.
+  /// Identical single-path measurements within one scan are deduplicated so two
+  /// scanners never walk the same folder twice.
   /// - Parameter checkingLibraries: Pass false for places that hold libraries of their
   ///   own, so those are counted instead of flagged.
   public func measure(_ paths: [String], checkingLibraries: Bool = true) async -> Measure {
+    if paths.count == 1 {
+      let key = MeasureCache.Key(path: paths[0], checkingLibraries: checkingLibraries)
+      let limiter = self.limiter
+      let protection: Protection? = checkingLibraries ? self.protection : nil
+      let cancel = self.cancel
+      return await measureCache.get(key) {
+        await limiter.acquire()
+        let result = await Task.detached(priority: .utility) {
+          DiskWalk.measure(paths, protection: protection) { cancel.isCancelled }
+        }.value
+        await limiter.release()
+        return result
+      }
+    }
     await limiter.acquire()
     let protection: Protection? = checkingLibraries ? self.protection : nil
     let cancel = self.cancel
@@ -179,6 +198,23 @@ actor Limiter {
   }
 }
 
+/// Deduplicates identical single-path measurements across concurrent scanners in one scan.
+actor MeasureCache {
+  struct Key: Hashable, Sendable {
+    var path: String
+    var checkingLibraries: Bool
+  }
+
+  private var tasks: [Key: Task<Measure, Never>] = [:]
+
+  func get(_ key: Key, compute: @escaping @Sendable () async -> Measure) async -> Measure {
+    if let existing = tasks[key] { return await existing.value }
+    let task = Task { await compute() }
+    tasks[key] = task
+    return await task.value
+  }
+}
+
 /// One way of finding removable things.
 public protocol StorageScanner: Sendable {
   var id: String { get }
@@ -200,6 +236,7 @@ public enum ScanEngine {
   public static var standard: [any StorageScanner] {
     [
       CatalogScanner(),
+      SteamGameScanner(),
       AgentHistoryScanner(),
       SimulatorScanner(),
       SimulatorCloneScanner(),
@@ -210,6 +247,7 @@ public enum ScanEngine {
       DownloadsScanner(),
       AppCopyScanner(),
       AppLeftoverScanner(),
+      SystemTempReportScanner(),
       LargeFileScanner(),
       DuplicateScanner(),
       InstalledAppScanner(),

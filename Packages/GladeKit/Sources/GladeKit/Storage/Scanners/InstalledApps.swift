@@ -122,9 +122,11 @@ public struct InstalledApps: Sendable {
     for path in standard where seen.insert(path).inserted { bundles.append((path, true)) }
     for path in spotlight where seen.insert(path).inserted { bundles.append((path, false)) }
     let list = bundles
-    let apps = await Task.detached(priority: .utility) {
-      list.compactMap { path, isStandard in InstalledApps.read(path, standard: isStandard, cancel: context.cancel) }
-    }.value
+    let apps = await forEachConcurrently(list, limit: 8) { path, isStandard -> InstalledApp? in
+      await Task.detached(priority: .utility) {
+        InstalledApps.read(path, standard: isStandard, cancel: context.cancel)
+      }.value
+    }.compactMap { $0 }
     var extra = Set(labels)
     extra.formUnion(context.running.bundleIDs)
     let index = InstalledApps(apps: apps, extraIdentifiers: extra, tools: tools)

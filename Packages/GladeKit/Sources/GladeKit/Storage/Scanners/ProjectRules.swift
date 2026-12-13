@@ -10,8 +10,11 @@ struct ProjectRule: Sendable {
   var label: String
   var category: StorageCategory
   var recovery: Recovery
-  /// The gentlest clean level allowed to select it once the project has sat idle.
-  var level: CleanLevel
+  /// The gentlest clean level allowed to select it once the project has sat idle, or
+  /// `nil` when only a person may select it.
+  var level: CleanLevel?
+  var risk: Risk = .safe
+  var method: RemovalMethod = .delete
   var detail: String
   /// Files next to the folder, any one of which proves what it is.
   var siblings: [String] = []
@@ -119,8 +122,26 @@ enum ProjectRules {
     ProjectRule(
       id: "project.swiftpm", names: [".build"], label: ".build", category: .buildOutputs, recovery: .automatic,
       level: .careful,
-      detail: "Swift Package Manager’s build products and checked-out dependencies, which the next build recreates.",
-      siblings: ["Package.swift"], idleDays: rebuildIdleDays
+      detail: "Swift Package Manager or Xcode build products in this project, which the next build recreates.",
+      siblings: ["Package.swift"], siblingExtensions: ["xcodeproj", "xcworkspace"], idleDays: rebuildIdleDays
+    ),
+    ProjectRule(
+      id: "project.xcode-derived", names: [], label: "Xcode build data", category: .xcode, recovery: .automatic,
+      level: .careful,
+      detail: "A custom Xcode DerivedData folder inside this project. Rebuilt the next time you build it.",
+      inside: ["Build/Intermediates.noindex", "ModuleCache.noindex", "SDKStatCaches.noindex"], idleDays: 3
+    ),
+    ProjectRule(
+      id: "project.xcode-cas", names: [], label: "Xcode compilation cache", category: .xcode, recovery: .automatic,
+      level: .careful,
+      detail: "An Xcode LLVM compilation cache (CAS) folder. Rebuilt automatically on the next build.",
+      inside: ["builtin/v1.validation"], idleDays: 3
+    ),
+    ProjectRule(
+      id: "project.xcarchive", names: [], label: "Xcode archive", category: .xcode, recovery: .permanent,
+      level: nil, risk: .caution, method: .trash,
+      detail: "An exported Xcode archive bundle inside a project folder. Needed to symbolicate crashes from that version; nothing recreates it.",
+      inside: ["Products"], idleDays: 0
     ),
     ProjectRule(
       // Also the hidden folders scripts and agents point `-derivedDataPath` at.
@@ -236,12 +257,56 @@ enum ProjectRules {
     "poetry.lock", "uv.lock", "setup.py", "setup.cfg", "environment.yml",
   ]
 
-  static func match(name: String, parent: String, folder: String) -> (rule: Int, path: String)? {
-    guard let indices = byName[name] else { return nil }
-    for index in indices where all[index].proves(parent: parent, folder: folder) {
-      let rule = all[index]
-      return (index, rule.subpath.map { folder + "/" + $0 } ?? folder)
+  static let xcodeDerivedIndex: Int = all.firstIndex { $0.id == "project.xcode-derived" }!
+  static let xcodeCASIndex: Int = all.firstIndex { $0.id == "project.xcode-cas" }!
+  static let xcarchiveIndex: Int = all.firstIndex { $0.id == "project.xcarchive" }!
+
+  static func match(name: String, parent: String, folder: String, depth: Int = 1) -> (rule: Int, path: String)? {
+    if let indices = byName[name] {
+      for index in indices where all[index].proves(parent: parent, folder: folder) {
+        let rule = all[index]
+        return (index, rule.subpath.map { folder + "/" + $0 } ?? folder)
+      }
+    }
+    // Signature-proven Xcode outputs, regardless of what the folder was named.
+    if name.hasSuffix(".xcarchive"),
+       FileFacts.exists(folder + "/Info.plist"),
+       FileFacts.isDirectory(folder + "/Products") {
+      return (xcarchiveIndex, folder)
+    }
+    // Custom DerivedData and LLVM CAS folders live near project/workspace roots;
+    // skipping deep source subdirectories avoids thousands of unnecessary stat calls.
+    // Never match a folder that itself holds a repository or project manifest
+    // (e.g. someone running `xcodebuild -derivedDataPath .` in a project root).
+    if depth <= 4 {
+      if FileFacts.isDirectory(folder + "/Build/Intermediates.noindex")
+        || (FileFacts.isDirectory(folder + "/ModuleCache.noindex") && FileFacts.isDirectory(folder + "/Logs/Build"))
+        || (FileFacts.isDirectory(folder + "/SDKStatCaches.noindex") && FileFacts.isDirectory(folder + "/Build"))
+      {
+        guard !holdsProjectOrRepo(folder) else { return nil }
+        return (xcodeDerivedIndex, folder)
+      }
+      if FileFacts.exists(folder + "/builtin/v1.validation") {
+        guard !holdsProjectOrRepo(folder) else { return nil }
+        return (xcodeCASIndex, folder)
+      }
     }
     return nil
+  }
+
+  /// True when `folder` looks like a source repository or project root rather than a
+  /// pure build-output folder, so `-derivedDataPath .` can never offer a project for deletion.
+  private static func holdsProjectOrRepo(_ folder: String) -> Bool {
+    if FileFacts.exists(folder + "/.git") { return true }
+    let projectFiles = [
+      "Package.swift", "package.json", "Cargo.toml", "pyproject.toml", "go.mod",
+      "Gemfile", "Podfile", "Makefile", "CMakeLists.txt", "pubspec.yaml",
+    ] + gradle
+    if projectFiles.contains(where: { FileFacts.exists(folder + "/" + $0) }) { return true }
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    return names.contains { name in
+      let ext = (name as NSString).pathExtension
+      return ext == "xcodeproj" || ext == "xcworkspace"
+    }
   }
 }

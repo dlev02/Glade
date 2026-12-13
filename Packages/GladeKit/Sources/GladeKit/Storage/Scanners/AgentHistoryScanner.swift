@@ -62,18 +62,18 @@ public struct AgentHistoryScanner: StorageScanner {
 
   public func scan(_ context: ScanContext) async -> [Finding] {
     guard !context.config.ignoredCategories.contains(.agentHistory) else { return [] }
-    var findings: [Finding] = []
+    var targets: [(group: String, source: Source)] = []
     for source in Self.sources {
       for pattern in source.groups {
         for group in DiskWalk.expand(pattern, home: context.home) where context.protection.canScan(group) {
-          if context.cancel.isCancelled { return findings }
-          if let finding = await scan(group: group, source: source, context: context) {
-            findings.append(finding)
-          }
+          targets.append((group, source))
         }
       }
     }
-    return findings
+    return await forEachConcurrently(targets, limit: 8) { target -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      return await self.scan(group: target.group, source: target.source, context: context)
+    }.compactMap { $0 }
   }
 
   private func scan(group: String, source: Source, context: ScanContext) async -> Finding? {

@@ -31,7 +31,7 @@ public struct ProjectScanner: StorageScanner {
     guard !wanted.isEmpty, !context.cancel.isCancelled else { return [] }
     let projects = await context.background { Self.group(wanted) }
     let busy = await context.background { WorkingDirectories.current() }
-    let batches = await forEachConcurrently(projects, limit: 4) { project in
+    let batches = await forEachConcurrently(projects, limit: 8) { project in
       if context.cancel.isCancelled { return [Finding]() }
       return await Self.examine(project, context, busy: busy)
     }
@@ -212,9 +212,9 @@ public struct ProjectScanner: StorageScanner {
       evidence.append("Project last changed \(FileFacts.daysAgo(days)) (\(activity.source)).")
     }
 
-    var risk = Risk.safe
+    var risk = rule.risk
     var level: CleanLevel? = rule.level
-    var method = RemovalMethod.delete
+    var method = rule.method
     var blockers: [Blocker] = []
     let manifestFolder = rule.subpath == nil
       ? (first as NSString).deletingLastPathComponent
@@ -264,10 +264,15 @@ public struct ProjectScanner: StorageScanner {
     }
     if !blockers.isEmpty { level = nil }
 
+    let isSignatureXcode = rule.id == "project.xcode-derived" || rule.id == "project.xcode-cas" || rule.id == "project.xcarchive"
+    let displayLabel = isSignatureXcode
+      ? "\(rule.label) – \((first as NSString).lastPathComponent)"
+      : "\(rule.label) – \(shown)"
+    let effectiveLastUsed = isSignatureXcode ? (measure.newestModification ?? activity.date) : activity.date
     return Finding(
       id: Finding.makeID(rule: rule.id, path: rule.grouped ? project.root : first),
-      ruleID: rule.id, category: rule.category, title: "\(rule.label) – \(shown)", detail: rule.detail,
-      paths: paths, bytes: measure.bytes, fileCount: measure.files, lastUsed: activity.date,
+      ruleID: rule.id, category: rule.category, title: displayLabel, detail: rule.detail,
+      paths: paths, bytes: measure.bytes, fileCount: measure.files, lastUsed: effectiveLastUsed,
       recovery: rule.recovery, risk: risk, blockers: blockers, method: method, evidence: evidence,
       project: name, autoLevel: level, idleDaysRequired: rule.idleDays
     )

@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 
 /// The apps installed in the Applications folders, each as one finding: the app and the
@@ -36,51 +37,63 @@ public struct InstalledAppScanner: StorageScanner {
     let folders = protection.applicationFolders
     let candidates = await context.background { Self.candidates(in: folders) }
     guard !candidates.isEmpty, !context.cancel.isCancelled else { return [] }
-    let index = await InstalledApps.shared(for: context)
     let home = context.home
-    let listing = await context.background { AppData.listing(home: home, protection: protection) }
-    let casks = await context.background { Self.caskApps() }
+    async let indexTask = InstalledApps.shared(for: context)
+    async let listingTask = context.background { AppData.listing(home: home, protection: protection) }
+    async let casksTask = context.background { Self.caskApps() }
+    let (index, listing, casks) = await (indexTask, listingTask, casksTask)
+    let knownByPath: [String: InstalledApp] = Dictionary(index.apps.map { (Protection.clean($0.path), $0) }, uniquingKeysWith: { first, _ in first })
     let cancel = context.cancel
-    let read = await context.background {
-      candidates.compactMap { candidate in
-        InstalledApps.read(candidate.path, standard: true, cancel: cancel).map { (candidate, $0) }
+    let read: [(Candidate, InstalledApp)] = await forEachConcurrently(candidates, limit: 8) { candidate in
+      if let existing = knownByPath[Protection.clean(candidate.path)] {
+        return (candidate, existing)
       }
-    }
+      return await Task.detached(priority: .utility) {
+        InstalledApps.read(candidate.path, standard: true, cancel: cancel).map { (candidate, $0) }
+      }.value
+    }.compactMap { $0 }
     let wanted = only.map { Self.matching(read.map(\.1), $0) }
+    let normalizedIndex = AppData.NormalizedApps(apps: index.apps)
 
-    var findings: [Finding] = []
-    for (candidate, app) in read {
-      if context.cancel.isCancelled { break }
-      if let wanted, !wanted.contains(app.path) { continue }
-      if VendorUninstaller.isUninstallerName(app.name) || VendorUninstaller.isUninstallerName((app.path as NSString).lastPathComponent) { continue }
+    let findings = await forEachConcurrently(read, limit: 8) { candidate, app -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      if let wanted, !wanted.contains(app.path) { return nil }
+      if VendorUninstaller.isUninstallerName(app.name) || VendorUninstaller.isUninstallerName((app.path as NSString).lastPathComponent) { return nil }
       let verdict = protection.verdict(forUninstalling: app.path)
-      if verdict == .isGlade || verdict == .partOfMacOS { continue }
+      if verdict == .isGlade || verdict == .partOfMacOS { return nil }
       let uninstaller = VendorUninstaller.find(
         bundle: app.path, name: app.name, bundleID: app.bundleID, listedIn: candidate.listedIn, applicationFolders: folders
       )
       // An app reached through a link is listed only to point at its uninstaller.
-      if candidate.throughLink, uninstaller?.path == nil { continue }
-      guard verdict.isAllowed || uninstaller != nil else { continue }
+      if candidate.throughLink, uninstaller?.path == nil { return nil }
+      guard verdict.isAllowed || uninstaller != nil else { return nil }
 
-      let data = AppData.folders(for: app, among: index.apps, listing: listing, protection: protection)
-      let bundle = await context.measure([app.path], checkingLibraries: false)
-      guard !bundle.cancelled else { break }
+      let data = AppData.folders(for: app, among: normalizedIndex, listing: listing, protection: protection)
+      let bundle: Measure
+      if let spotlightBytes = Self.spotlightPhysicalSize(app.path) {
+        bundle = Measure(bytes: spotlightBytes, files: 1)
+      } else {
+        bundle = await context.measure([app.path], checkingLibraries: false)
+      }
+      guard !bundle.cancelled else { return nil }
+      let measuredParts = await forEachConcurrently(data.goes, limit: 4) { match in
+        (match, await context.measure([match.path]))
+      }
       var parts: [AppDetails.Part] = []
       var kept = data.stays
-      for match in data.goes {
-        let measure = await context.measure([match.path])
-        if measure.cancelled { break }
+      for (match, measure) in measuredParts {
+        if measure.cancelled { return nil }
         if measure.containsStrict {
           kept.append(AppDetails.Kept(path: match.path, label: match.label, reason: "Holds a library or backup that must stay whole."))
           continue
         }
         parts.append(AppDetails.Part(path: match.path, label: match.label, bytes: measure.bytes))
       }
-      findings.append(make(
+      return self.make(
         app, bundle: bundle, parts: parts, kept: kept, uninstaller: uninstaller, verdict: verdict,
         source: Self.source(of: app, casks: casks), context: context
-      ))
-    }
+      )
+    }.compactMap { $0 }
     return findings
   }
 
@@ -164,6 +177,16 @@ public struct InstalledAppScanner: StorageScanner {
     if app.path.contains("/Setapp/") || id.hasSuffix("-setapp") || id.hasSuffix(".setapp") { return .setapp }
     if casks.contains((app.path as NSString).lastPathComponent.lowercased()) { return .homebrew }
     return .other
+  }
+
+  /// Reads the bundle’s physical disk size from Spotlight’s metadata index in under a
+  /// millisecond instead of walking hundreds of thousands of files inside large apps
+  /// like Xcode. Falls back to a disk walk when Spotlight has no record.
+  private static func spotlightPhysicalSize(_ path: String) -> Int64? {
+    guard let item = MDItemCreate(kCFAllocatorDefault, path as CFString),
+          let size = MDItemCopyAttribute(item, "kMDItemPhysicalSize" as CFString) as? Int64,
+          size > 0 else { return nil }
+    return size
   }
 
   /// When the app was last opened: the latest of Spotlight’s record, Glade’s own record

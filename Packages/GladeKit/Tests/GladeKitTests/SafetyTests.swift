@@ -521,6 +521,27 @@ struct SafetyTests {
     defer { _ = hdiutil(["detach", mount, "-force"]) }
     try makeApp(mount + "/Mounted.app", id: "com.example.mounted")
     #expect(protection.verdict(forUninstalling: mount + "/Mounted.app") == .otherVolume)
+
+    // Bulk walkers (`DiskWalk.measure`, `DiskUsageMeter.walk`, `ProjectTree.walk`) must
+    // also refuse to cross onto the mounted volume (`FTS_XDEV`).
+    try Data(repeating: 9, count: 1_500_000).write(to: URL(fileURLWithPath: mount + "/payload.bin"))
+    try FileManager.default.createDirectory(atPath: mount + "/Repo/node_modules", withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: URL(fileURLWithPath: mount + "/Repo/package.json"))
+
+    let measured = DiskWalk.measure([home + "/Applications"])
+    #expect(measured.bytes < 500_000, "DiskWalk.measure crossed onto mounted disk (\(measured.bytes) bytes)")
+
+    let usage = DiskUsageMeter.walk(
+      DiskUsageMeter.Root(path: home + "/Applications", title: "Applications", depth: 2),
+      protection: protection
+    ) { false }
+    #expect((usage?.node.bytes ?? 0) < 500_000, "DiskUsageMeter.walk crossed onto mounted disk")
+
+    let tree = ProjectTree.walk(
+      [ProjectRoot(path: home + "/Applications", maxDepth: 4)],
+      protection: protection, cancel: CancelFlag(), findCandidates: true
+    )
+    #expect(tree.candidates.isEmpty, "ProjectTree.walk crossed onto mounted disk")
   }
 
   @Test func cleanerUninstallsOnlyWhatStillPassesAndLeavesTheRest() async throws {
@@ -979,6 +1000,126 @@ struct SafetyTests {
     // Something the person ticked themselves that Glade wouldn't have waits.
     removal.items[0].startsTicked = false
     #expect(!ActionPolicy.decideRemoval(removal, ticked: one, mode: .full).runs)
+  }
+
+  /// Steam manifests supply the real LastPlayed timestamp rather than file access times,
+  /// and games with LastPlayed == 0 report no played date even when Steam updated them.
+  @Test func steamManifestParsingUsesRealLastPlayed() throws {
+    let played = #"""
+      "AppState"
+      {
+        "appid"   "1782210"
+        "name"    "Crab Game"
+        "installdir"  "Crab Game"
+        "LastUpdated" "1797000000"
+        "LastPlayed"  "1700000000"
+        "InstalledDepots"
+        {
+          "1782211"
+          {
+            "LastPlayed" "1797100000"
+          }
+        }
+      }
+      """#
+    let parsed = try #require(SteamGameScanner.parseManifest(played))
+    #expect(parsed.appID == "1782210")
+    #expect(parsed.name == "Crab Game")
+    #expect(parsed.installDir == "Crab Game")
+    #expect(parsed.lastPlayed == Date(timeIntervalSince1970: 1_700_000_000))
+    #expect(parsed.lastUpdated == Date(timeIntervalSince1970: 1_797_000_000))
+
+    let unplayed = #"""
+      "AppState"
+      {
+        "appid"       "12345"
+        "name"        "Unplayed Game"
+        "installdir"  "Unplayed"
+        "LastUpdated" "1797000000"
+        "LastPlayed"  "0"
+      }
+      """#
+    let parsedUnplayed = try #require(SteamGameScanner.parseManifest(unplayed))
+    #expect(parsedUnplayed.lastPlayed == nil)
+    #expect(parsedUnplayed.lastUpdated == Date(timeIntervalSince1970: 1_797_000_000))
+  }
+
+  /// New Xcode/LLVM project rules require concrete markers, and `.xcarchive` bundles
+  /// are always permanent, moved to Trash, and never auto-selected at any clean level.
+  @Test func projectRulesDetectXcodeArtefactsSafely() throws {
+    let fm = FileManager.default
+    let root = home + "/DevFixture"
+    // 1. `.build` next to an Xcode project.
+    try fm.createDirectory(atPath: root + "/AppA/AppA.xcodeproj", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: root + "/AppA/.build", withIntermediateDirectories: true)
+    let buildMatch = try #require(ProjectRules.match(name: ".build", parent: root + "/AppA", folder: root + "/AppA/.build"))
+    #expect(ProjectRules.all[buildMatch.rule].id == "project.swiftpm")
+
+    // 2. Custom DerivedData folder proven by info.plist + Build/Intermediates.noindex.
+    let dd = root + "/DD-lane1"
+    try fm.createDirectory(atPath: dd + "/Build/Intermediates.noindex", withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: URL(fileURLWithPath: dd + "/info.plist"))
+    let ddMatch = try #require(ProjectRules.match(name: "DD-lane1", parent: root, folder: dd))
+    #expect(ProjectRules.all[ddMatch.rule].id == "project.xcode-derived")
+
+    // 3. LLVM CAS store proven by builtin/v1.validation.
+    let cas = root + "/work/cas"
+    try fm.createDirectory(atPath: cas + "/builtin", withIntermediateDirectories: true)
+    try Data().write(to: URL(fileURLWithPath: cas + "/builtin/v1.validation"))
+    let casMatch = try #require(ProjectRules.match(name: "cas", parent: root + "/work", folder: cas))
+    #expect(ProjectRules.all[casMatch.rule].id == "project.xcode-cas")
+
+    // 4. `.xcarchive` bundle proven by Info.plist + Products, never auto-selected.
+    let archive = root + "/Release.xcarchive"
+    try fm.createDirectory(atPath: archive + "/Products", withIntermediateDirectories: true)
+    try Data().write(to: URL(fileURLWithPath: archive + "/Info.plist"))
+    let archiveMatch = try #require(ProjectRules.match(name: "Release.xcarchive", parent: root, folder: archive))
+    let archiveRule = ProjectRules.all[archiveMatch.rule]
+    #expect(archiveRule.id == "project.xcarchive")
+    #expect(archiveRule.recovery == .permanent && archiveRule.risk == .caution && archiveRule.method == .trash && archiveRule.level == nil)
+
+    // A random folder without markers must not match.
+    let plain = root + "/Notes"
+    try fm.createDirectory(atPath: plain, withIntermediateDirectories: true)
+    #expect(ProjectRules.match(name: "Notes", parent: root, folder: plain) == nil)
+
+    // Running `xcodebuild -derivedDataPath .` inside a project/repo root must NEVER
+    // offer the project folder itself as custom DerivedData or LLVM CAS.
+    let repoWithDD = root + "/RealRepo"
+    try fm.createDirectory(atPath: repoWithDD + "/.git", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: repoWithDD + "/Build/Intermediates.noindex", withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: URL(fileURLWithPath: repoWithDD + "/info.plist"))
+    #expect(ProjectRules.match(name: "RealRepo", parent: root, folder: repoWithDD) == nil)
+
+    let xcodeProjectWithCAS = root + "/XcodeRepo"
+    try fm.createDirectory(atPath: xcodeProjectWithCAS + "/App.xcodeproj", withIntermediateDirectories: true)
+    try fm.createDirectory(atPath: xcodeProjectWithCAS + "/builtin", withIntermediateDirectories: true)
+    try Data().write(to: URL(fileURLWithPath: xcodeProjectWithCAS + "/builtin/v1.validation"))
+    #expect(ProjectRules.match(name: "XcodeRepo", parent: root, folder: xcodeProjectWithCAS) == nil)
+  }
+
+  /// Report-only system temporary findings outside home are never selected by Planner
+  /// (even at Aggressive) and are refused by Cleaner.
+  @Test func systemTempReportFindingsAreNeverDeleted() async throws {
+    let reportOnly = Finding(
+      id: "tmp.system:fixture", ruleID: "tmp.system", category: .temporaryFiles,
+      title: "Temporary folder in /tmp – fixture", detail: "",
+      paths: [outside + "/victim"], bytes: 500_000_000, fileCount: 1, lastUsed: nil,
+      recovery: .automatic, risk: .caution,
+      blockers: [Blocker(.reportOnly, "Lives outside home.")],
+      method: .delete, evidence: [], autoLevel: nil, idleDaysRequired: 0
+    )
+    let result = scan([reportOnly])
+    let plan = Planner.plan(scan: result, level: .aggressive, config: GladeConfig())
+    #expect(plan.selectedIDs.isEmpty)
+
+    let receipt = try await Cleaner.clean(
+      ids: [reportOnly.id], from: result, config: GladeConfig(),
+      options: CleanOptions(dryRun: false), protection: protection
+    )
+    #expect(FileManager.default.fileExists(atPath: outside + "/victim/file.txt"))
+    #expect(receipt.freedBytes == 0)
+    #expect(receipt.entries.allSatisfy { if case .skipped = $0.outcome { return true }; return false })
   }
 }
 

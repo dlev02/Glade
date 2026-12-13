@@ -84,8 +84,25 @@ public enum Catalog {
         "~/Library/Application Support/*/Service Worker/ScriptCache",
         "~/Library/Application Support/*/Crashpad/completed", "~/Library/Application Support/*/Crashpad/pending",
         "~/Library/Application Support/*/component_crx_cache",
+        "~/Library/Application Support/*/Partitions/*/Cache", "~/Library/Application Support/*/Partitions/*/Code Cache",
+        "~/Library/Application Support/*/Partitions/*/GPUCache", "~/Library/Application Support/*/Partitions/*/DawnCache",
+        "~/Library/Application Support/*/Partitions/*/DawnGraphiteCache",
+        "~/Library/Application Support/*/Partitions/*/DawnWebGPUCache",
+        "~/Library/Application Support/*/Partitions/*/ShaderCache", "~/Library/Application Support/*/Partitions/*/GrShaderCache",
+        "~/Library/Application Support/*/Partitions/*/Service Worker/CacheStorage",
+        "~/Library/Application Support/*/Partitions/*/Service Worker/ScriptCache",
       ],
       olderThanDays: 2
+    ),
+    LocationRule(
+      id: "cache.wallper", category: .appCaches, title: "Wallper preview caches",
+      detail: "Cached lock-screen and preview frames for Wallper. Review before removing in case previews need to be downloaded again.",
+      paths: [
+        "~/Library/Application Support/Wallper/LockScreenCache",
+        "~/Library/Application Support/Wallper/Previews",
+      ],
+      recovery: .redownload, risk: .caution,
+      owner: Owner("Wallper", processNames: ["Wallper"]), blockWhileRunning: true, auto: .never
     ),
   ]
 
@@ -142,6 +159,11 @@ public enum Catalog {
       detail: "Logs from iOS simulators. New ones are written when a simulator runs.",
       paths: ["~/Library/Logs/CoreSimulator"], owner: simulator, minimumBytes: 1_000_000
     ),
+    LocationRule(
+      id: "logs.t3", category: .logs, title: "T3 Code logs",
+      detail: "Diagnostic logs older than a week from T3 Code. New ones are written as it runs.",
+      paths: ["~/.t3/userdata/logs/*"], olderThanDays: 7, minimumBytes: 1_000_000
+    ),
   ]
 
   // MARK: Trash
@@ -177,9 +199,22 @@ public enum Catalog {
       paths: [
         "~/Library/Developer/Xcode/UserData/IB Support", "~/Library/Developer/Xcode/DocumentationCache",
         "~/Library/Developer/Xcode/DocumentationIndex", "~/Library/Caches/com.apple.dt.Xcode",
-        "~/Library/Developer/XCPGDevices",
+        "~/Library/Caches/org.llvm.clang", "~/Library/Developer/XCPGDevices",
       ],
       owner: xcode_, allowsLibrariesInside: true
+    ),
+    LocationRule(
+      id: "xcode.clang-cache", category: .xcode, title: "Clang module cache",
+      detail: "Pre-compiled C and Swift module headers macOS caches for Xcode and compiler builds. Rebuilt automatically on the next build.",
+      paths: ["$CACHE/clang/ModuleCache"],
+      owner: Owner("Xcode / Clang", bundleIDs: ["com.apple.dt.Xcode"], processNames: ["clang", "swift-frontend", "xcodebuild"]),
+      blockWhileRunning: true, idleDays: 3, minimumBytes: 10_000_000
+    ),
+    LocationRule(
+      id: "xcode.dist-pipeline", category: .xcode, title: "Xcode distribution temporary files",
+      detail: "Temporary export and upload staging files Xcode left in the temporary folder after distributing an app.",
+      paths: ["$TMP/XcodeDistPipeline.*"], owner: xcode_, blockWhileRunning: true,
+      olderThanDays: 1, minimumBytes: 5_000_000
     ),
     LocationRule(
       id: "xcode.devicesupport", category: .xcode, title: "Device support",
@@ -211,8 +246,8 @@ public enum Catalog {
     LocationRule(
       id: "sim.caches", category: .simulators, title: "Simulator caches",
       detail: "Shared system caches for simulators. Rebuilt when a simulator next boots, which makes that boot slower.",
-      paths: ["~/Library/Developer/CoreSimulator/Caches"], owner: simulator, blockWhileRunning: true,
-      allowsLibrariesInside: true
+      paths: ["~/Library/Developer/CoreSimulator/Caches", "~/Library/Developer/CoreSimulator/Temp"],
+      owner: simulator, blockWhileRunning: true, allowsLibrariesInside: true
     ),
     // Bitrig keeps its own simulator devices and creates and removes them itself, so
     // they’re shown for their size and never offered.
@@ -332,7 +367,7 @@ public enum Catalog {
     LocationRule(
       id: "dev.terraform", category: .developerCaches, title: "Infrastructure tool caches",
       detail: "Provider plugins and build caches for infrastructure and build tools. Downloaded again when needed.",
-      paths: ["~/.terraform.d/plugin-cache", "~/.cache/bazel", "~/.cache/ccache", "~/Library/Caches/ccache", "~/.cache/sccache", "~/Library/Caches/Mozilla.sccache", "~/.cache/zig", "~/.cache/clangd", "~/.cache/swiftly"],
+      paths: ["~/.terraform.d/plugin-cache", "~/.cache/bazel", "~/.cache/ccache", "~/Library/Caches/ccache", "~/.cache/sccache", "~/Library/Caches/Mozilla.sccache", "~/.cache/zig", "~/.cache/clangd", "~/.cache/swiftly", "~/.t3/caches"],
       recovery: .redownload
     ),
   ]
@@ -379,6 +414,18 @@ public enum Catalog {
       id: "emu.android-cache", category: .emulators, title: "Android emulator caches",
       detail: "Snapshots and caches the Android emulator recreates when a device boots.",
       paths: ["~/.android/cache", "~/.android/avd/*.avd/snapshots", "~/.android/avd/*.avd/cache.img"]
+    ),
+    LocationRule(
+      id: "emu.genymotion", category: .emulators, title: "Genymotion device",
+      detail: "A deployed Genymotion Android virtual device. You’d have to recreate and set it up again.",
+      paths: ["~/.Genymobile/Genymotion/deployed/*"], split: .each, titleStyle: .child,
+      recovery: .reinstall, risk: .caution, method: .trash, used: .accessed, idleDays: 60
+    ),
+    LocationRule(
+      id: "emu.genymotion-cache", category: .emulators, title: "Genymotion caches & templates",
+      detail: "Downloaded OS templates and caches kept by Genymotion. It downloads them again when you add a device.",
+      paths: ["~/.Genymobile/Genymotion/cache", "~/.Genymobile/Genymotion/ova"],
+      recovery: .redownload, risk: .caution
     ),
   ]
 
@@ -487,6 +534,12 @@ public enum Catalog {
       recovery: .permanent, risk: .caution, olderThanDays: staleAgentDays, auto: .at(.balanced), minimumBytes: 1_000_000
     ),
     LocationRule(
+      id: "agent.t3-browser", category: .agentHistory, title: "T3 Code browser artefacts",
+      detail: "Screenshots and traces saved by T3 Code’s browser tool older than two weeks.",
+      paths: ["~/.t3/userdata/browser-artifacts/*"], recovery: .permanent, risk: .caution,
+      olderThanDays: staleAgentDays, auto: .at(.balanced), minimumBytes: 1_000_000
+    ),
+    LocationRule(
       id: "agent.editor-history", category: .agentHistory, title: "Editor local history",
       detail: "Old versions of files your editor saved as you typed. Stale ones are only useful to recover a past edit.",
       paths: [
@@ -526,15 +579,9 @@ public enum Catalog {
     ),
   ]
 
-  // MARK: Games
+  // MARK: Games (installed Steam games and Workshop content are handled by SteamGameScanner)
 
   static let games: [LocationRule] = [
-    LocationRule(
-      id: "games.steam", category: .games, title: "Steam game",
-      detail: "An installed Steam game. Steam downloads it again from your library; cloud saves depend on the game.",
-      paths: ["~/Library/Application Support/Steam/steamapps/common/*"], split: .each, titleStyle: .child,
-      recovery: .redownload, risk: .caution, owner: steam, method: .trash, used: .accessed, auto: .never, minimumBytes: 50_000_000
-    ),
     LocationRule(
       id: "games.steam-cache", category: .games, title: "Steam caches",
       detail: "Shader caches and download leftovers. Steam rebuilds them when a game next runs.",

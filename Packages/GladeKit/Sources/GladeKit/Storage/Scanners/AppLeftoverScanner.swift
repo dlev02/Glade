@@ -72,20 +72,19 @@ public struct AppLeftoverScanner: StorageScanner {
     guard !grouped.isEmpty, !context.cancel.isCancelled else { return [] }
     let apps = await InstalledApps.shared(for: context)
 
-    var findings: [Finding] = []
-    for (identifier, entry) in grouped.sorted(by: { $0.key < $1.key }) {
-      if context.cancel.isCancelled { break }
-      if apps.claim(on: identifier, team: entry.team) != nil { continue }
+    let entries = grouped.sorted { $0.key < $1.key }
+    return await forEachConcurrently(entries, limit: 8) { identifier, entry -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      if apps.claim(on: identifier, team: entry.team) != nil { return nil }
       // A path that would fail the removal check isn’t offered at all.
       let locations = entry.locations.filter { context.protection.verdict(forRemoving: $0.path).isAllowed }
-      guard !locations.isEmpty else { continue }
+      guard !locations.isEmpty else { return nil }
       let measure = await context.measure(locations.map(\.path))
-      guard !measure.cancelled, measure.bytes >= Self.minimumBytes else { continue }
+      guard !measure.cancelled, measure.bytes >= Self.minimumBytes else { return nil }
       // Reads (backups, Spotlight) bump access times; only a write shows an owner is alive.
-      if let days = context.days(since: measure.newestModification), days < Self.quietDays { continue }
-      findings.append(make(identifier, entry.display, locations, measure, context))
-    }
-    return findings
+      if let days = context.days(since: measure.newestModification), days < Self.quietDays { return nil }
+      return self.make(identifier, entry.display, locations, measure, context)
+    }.compactMap { $0 }
   }
 
   struct Entry: Sendable {

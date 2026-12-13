@@ -114,9 +114,7 @@ struct ProjectTree: Sendable {
       let protection = context.protection
       let cancel = context.cancel
       let started = Date()
-      let tree = await context.background {
-        ProjectTree.walk(roots, protection: protection, cancel: cancel, findCandidates: true)
-      }
+      let tree = await ProjectTree.walkConcurrently(roots, protection: protection, cancel: cancel, findCandidates: true)
       Log.info(.scan, "Project walk: \(roots.count) folders, \(tree.repositories.count) repositories, \(tree.checkouts.count) linked checkouts, \(tree.candidates.count) candidates in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
       return tree
     }
@@ -128,52 +126,161 @@ struct ProjectTree: Sendable {
     "kext", "appex", "playground", "xcarchive", "dSYM", "lproj", "docc", "xcresult", "photoslibrary",
   ]
 
-  /// Walks the roots, depth-limited, pruning at every match so nothing inside a
-  /// dependency folder is ever visited.
-  static func walk(_ roots: [ProjectRoot], protection: Protection, cancel: CancelFlag, findCandidates: Bool) -> ProjectTree {
-    var tree = ProjectTree()
-    var counter = 0
-    var stopped = false
+  /// Fans out each root’s immediate subdirectories across cores using `readdir` (zero
+  /// `lstat` calls on regular source files) while verifying each opened directory stays
+  /// on the root’s volume (`FTS_XDEV`).
+  static func walkConcurrently(
+    _ roots: [ProjectRoot], protection: Protection, cancel: CancelFlag, findCandidates: Bool
+  ) async -> ProjectTree {
+    var combined = ProjectTree()
+    var subTasks: [(path: String, root: ProjectRoot, rootDev: dev_t, depth: Int)] = []
     for root in roots {
-      if stopped { break }
-      DiskWalk.walk([root.path]) { entry in
-        counter += 1
-        if counter & 0x3FF == 0, cancel.isCancelled {
-          stopped = true
-          return .stop
+      if cancel.isCancelled { break }
+      var rootStat = stat()
+      guard lstat(root.path, &rootStat) == 0 else { continue }
+      let rootDev = rootStat.st_dev
+      let top = readDirectory(root.path, expectedDevice: rootDev)
+      for entry in top {
+        let childPath = root.path == "/" ? "/" + entry.name : root.path + "/" + entry.name
+        if entry.name == ".git" {
+          if entry.isDir { combined.repositories.append(root.path) }
+          else if !entry.isLink { combined.checkouts.append(root.path) }
+          continue
         }
-        let depth = entry.depth
-        guard depth > 0 else { return .proceed }
-        let name = entry.name
-        if name == ".git" {
-          let parent = (entry.path as NSString).deletingLastPathComponent
-          if entry.isDirectory {
-            tree.repositories.append(parent)
-            return .skip
+        guard entry.isDir else { continue }
+        if protection.isProtectedName(entry.name) { continue }
+        if findCandidates, let match = ProjectRules.match(name: entry.name, parent: root.path, folder: childPath, depth: 1) {
+          if protection.canScan(match.path) {
+            combined.candidates.append(Candidate(path: match.path, rule: match.rule, root: root.path))
           }
-          if !entry.isSymlink { tree.checkouts.append(parent) }
-          return .proceed
+          continue
         }
-        guard entry.isDirectory else { return .proceed }
-        if depth > root.maxDepth { return .skip }
-        if protection.isProtectedName(name) { return .skip }
-        let path = entry.path
-        let parent = (path as NSString).deletingLastPathComponent
-        if findCandidates, let match = ProjectRules.match(name: name, parent: parent, folder: path) {
+        if shouldSkipDirectory(name: entry.name, parent: root.path) { continue }
+        subTasks.append((childPath, root, rootDev, 1))
+      }
+    }
+
+    let partials = await forEachConcurrently(subTasks, limit: 8) { task in
+      await Task.detached(priority: .utility) {
+        walkSubtree(startPath: task.path, startDepth: task.depth, root: task.root, rootDev: task.rootDev, protection: protection, cancel: cancel, findCandidates: findCandidates)
+      }.value
+    }
+    for part in partials {
+      combined.candidates.append(contentsOf: part.candidates)
+      combined.repositories.append(contentsOf: part.repositories)
+      combined.checkouts.append(contentsOf: part.checkouts)
+    }
+    return combined
+  }
+
+  /// Synchronous walk for callers that pass a small list of roots directly.
+  static func walk(_ roots: [ProjectRoot], protection: Protection, cancel: CancelFlag, findCandidates: Bool) -> ProjectTree {
+    var combined = ProjectTree()
+    for root in roots {
+      if cancel.isCancelled { break }
+      var rootStat = stat()
+      guard lstat(root.path, &rootStat) == 0 else { continue }
+      let part = walkSubtree(startPath: root.path, startDepth: 0, root: root, rootDev: rootStat.st_dev, protection: protection, cancel: cancel, findCandidates: findCandidates)
+      combined.candidates.append(contentsOf: part.candidates)
+      combined.repositories.append(contentsOf: part.repositories)
+      combined.checkouts.append(contentsOf: part.checkouts)
+    }
+    return combined
+  }
+
+  private struct DirItem {
+    var name: String
+    var isDir: Bool
+    var isLink: Bool
+  }
+
+  /// Opens a directory without following links, verifies it lives on `expectedDevice`
+  /// (never crossing onto mounted volumes), and reads entries via `readdir` (`d_type`).
+  private static func readDirectory(_ path: String, expectedDevice: dev_t) -> [DirItem] {
+    let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return [] }
+    var dirStat = stat()
+    guard fstat(fd, &dirStat) == 0, dirStat.st_dev == expectedDevice else {
+      close(fd)
+      return []
+    }
+    guard let dir = fdopendir(fd) else {
+      close(fd)
+      return []
+    }
+    defer { closedir(dir) }
+    var items: [DirItem] = []
+    while let entry = readdir(dir) {
+      let dtype = entry.pointee.d_type
+      let name = withUnsafePointer(to: &entry.pointee.d_name) { ptr -> String in
+        String(cString: UnsafeRawPointer(ptr).assumingMemoryBound(to: CChar.self))
+      }
+      if name == "." || name == ".." { continue }
+      if dtype == DT_DIR {
+        items.append(DirItem(name: name, isDir: true, isLink: false))
+      } else if dtype == DT_REG {
+        if name == ".git" { items.append(DirItem(name: name, isDir: false, isLink: false)) }
+      } else if dtype == DT_LNK {
+        if name == ".git" { items.append(DirItem(name: name, isDir: false, isLink: true)) }
+      } else if dtype == DT_UNKNOWN {
+        var info = stat()
+        let full = path == "/" ? "/" + name : path + "/" + name
+        if lstat(full, &info) == 0, info.st_dev == expectedDevice {
+          let mode = info.st_mode & S_IFMT
+          if mode == S_IFDIR {
+            items.append(DirItem(name: name, isDir: true, isLink: false))
+          } else if name == ".git" {
+            items.append(DirItem(name: name, isDir: false, isLink: mode == S_IFLNK))
+          }
+        }
+      }
+    }
+    return items
+  }
+
+  private static func shouldSkipDirectory(name: String, parent: String) -> Bool {
+    if ProjectRules.prunedNames.contains(name) { return true }
+    if name.hasPrefix(".") {
+      return name != ".claude"
+    }
+    if (parent as NSString).lastPathComponent == ".claude", name != "worktrees" { return true }
+    let ext = (name as NSString).pathExtension
+    if !ext.isEmpty, packageExtensions.contains(ext) { return true }
+    return false
+  }
+
+  private static func walkSubtree(
+    startPath: String, startDepth: Int, root: ProjectRoot, rootDev: dev_t, protection: Protection, cancel: CancelFlag, findCandidates: Bool
+  ) -> ProjectTree {
+    var tree = ProjectTree()
+    var stack: [(path: String, depth: Int)] = [(startPath, startDepth)]
+    var counter = 0
+
+    while let current = stack.popLast() {
+      counter += 1
+      if counter & 0xFF == 0, cancel.isCancelled { break }
+      let nextDepth = current.depth + 1
+      let entries = readDirectory(current.path, expectedDevice: rootDev)
+      let prefix = current.path == "/" ? "/" : current.path + "/"
+
+      for entry in entries {
+        if entry.name == ".git" {
+          if entry.isDir { tree.repositories.append(current.path) }
+          else if !entry.isLink { tree.checkouts.append(current.path) }
+          continue
+        }
+        guard entry.isDir else { continue }
+        if nextDepth > root.maxDepth { continue }
+        if protection.isProtectedName(entry.name) { continue }
+        let childPath = prefix + entry.name
+        if findCandidates, let match = ProjectRules.match(name: entry.name, parent: current.path, folder: childPath, depth: nextDepth) {
           if protection.canScan(match.path) {
             tree.candidates.append(Candidate(path: match.path, rule: match.rule, root: root.path))
           }
-          return .skip
+          continue
         }
-        if ProjectRules.prunedNames.contains(name) { return .skip }
-        if name.hasPrefix(".") {
-          // Agents keep worktrees in `<repo>/.claude/worktrees`; nothing else hidden is walked.
-          return name == ".claude" ? .proceed : .skip
-        }
-        if (parent as NSString).lastPathComponent == ".claude", name != "worktrees" { return .skip }
-        let ext = (name as NSString).pathExtension
-        if !ext.isEmpty, packageExtensions.contains(ext) { return .skip }
-        return .proceed
+        if shouldSkipDirectory(name: entry.name, parent: current.path) { continue }
+        stack.append((childPath, nextDepth))
       }
     }
     return tree

@@ -72,47 +72,53 @@ public struct SimulatorCloneScanner: StorageScanner {
     guard FileManager.default.fileExists(atPath: root), context.protection.canScan(root) else { return [] }
     guard let list = await Self.list(set: set.name) else { return [] }
 
-    let dateParser = ISO8601DateFormatter()
-    var findings: [Finding] = []
     var listed = Set<String>()
+    var targets: [(runtime: String, device: Device, folder: String)] = []
     for (runtime, devices) in list.devices {
       for device in devices {
         guard UUID(uuidString: device.udid) != nil else { continue }
         listed.insert(device.udid.uppercased())
         let folder = "\(root)/\(device.udid)"
         guard FileManager.default.fileExists(atPath: folder), context.protection.canScan(folder) else { continue }
-        if context.cancel.isCancelled { return findings }
-        // Simulators hold a photo library of their own, which doesn’t make them a library.
-        let measure = await context.measure([folder], checkingLibraries: false)
-        guard measure.bytes >= Self.minimumBytes, !measure.cancelled else { continue }
-
-        let running = (device.state ?? "Shutdown") != "Shutdown"
-        let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
-        let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
-        var blockers: [Blocker] = []
-        if running { blockers.append(Blocker(.inUse, "This simulator is running.")) }
-        let verdict = context.protection.verdict(forRemoving: folder)
-        if !verdict.isAllowed { blockers.append(Blocker(.inUse, verdict.explanation)) }
-
-        var evidence: [String] = []
-        if let days = context.days(since: lastUsed) {
-          evidence.append(days == 0 ? "Last used today." : "Last used \(Format.age(lastUsed, now: context.now)).")
-        }
-        if device.isAvailable == false { evidence.append("Its system version is no longer installed.") }
-        if measure.unreadable > 0 {
-          evidence.append("\(measure.unreadable) items couldn’t be read, so the real size may be larger.")
-        }
-
-        findings.append(Finding(
-          id: Finding.makeID(rule: set.ruleID, path: device.udid), ruleID: set.ruleID, category: .simulators,
-          title: "\(set.title) · \(Self.deviceName(device.name)) · \(SimulatorScanner.runtimeName(runtime))",
-          detail: set.detail, paths: [folder], bytes: measure.bytes, fileCount: measure.files, lastUsed: lastUsed,
-          recovery: .automatic, risk: .safe, owner: Catalog.xcode_, blockers: blockers,
-          method: .simulatorSet(name: set.name, udid: device.udid), evidence: evidence,
-          autoLevel: blockers.isEmpty ? .careful : nil, idleDaysRequired: Self.idleDays
-        ))
+        targets.append((runtime, device, folder))
       }
     }
+
+    let findings: [Finding] = await forEachConcurrently(targets, limit: 6) { target -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      let folder = target.folder
+      let device = target.device
+      // Simulators hold a photo library of their own, which doesn’t make them a library.
+      let measure = await context.measure([folder], checkingLibraries: false)
+      guard measure.bytes >= Self.minimumBytes, !measure.cancelled else { return nil }
+
+      let dateParser = ISO8601DateFormatter()
+      let running = (device.state ?? "Shutdown") != "Shutdown"
+      let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
+      let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
+      var blockers: [Blocker] = []
+      if running { blockers.append(Blocker(.inUse, "This simulator is running.")) }
+      let verdict = context.protection.verdict(forRemoving: folder)
+      if !verdict.isAllowed { blockers.append(Blocker(.inUse, verdict.explanation)) }
+
+      var evidence: [String] = []
+      if let days = context.days(since: lastUsed) {
+        evidence.append(days == 0 ? "Last used today." : "Last used \(Format.age(lastUsed, now: context.now)).")
+      }
+      if device.isAvailable == false { evidence.append("Its system version is no longer installed.") }
+      if measure.unreadable > 0 {
+        evidence.append("\(measure.unreadable) items couldn’t be read, so the real size may be larger.")
+      }
+
+      return Finding(
+        id: Finding.makeID(rule: set.ruleID, path: device.udid), ruleID: set.ruleID, category: .simulators,
+        title: "\(set.title) · \(Self.deviceName(device.name)) · \(SimulatorScanner.runtimeName(target.runtime))",
+        detail: set.detail, paths: [folder], bytes: measure.bytes, fileCount: measure.files, lastUsed: lastUsed,
+        recovery: .automatic, risk: .safe, owner: Catalog.xcode_, blockers: blockers,
+        method: .simulatorSet(name: set.name, udid: device.udid), evidence: evidence,
+        autoLevel: blockers.isEmpty ? .careful : nil, idleDaysRequired: Self.idleDays
+      )
+    }.compactMap { $0 }
 
     // Folders `simctl` doesn’t list aren’t devices it can delete. Xcode leaves empty
     // ones behind; they’re noted in the log rather than offered.

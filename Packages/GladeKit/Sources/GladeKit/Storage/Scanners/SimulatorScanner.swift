@@ -39,38 +39,45 @@ public struct SimulatorScanner: StorageScanner {
       return []
     }
 
-    var findings: [Finding] = await runtimes(devices: list.devices, context: context)
+    async let runtimeFindingsTask = runtimes(devices: list.devices, context: context)
     var unavailable: [(Device, String)] = []
-    let dateParser = ISO8601DateFormatter()
-
+    var available: [(runtime: String, device: Device, folder: String)] = []
     for (runtime, devices) in list.devices {
       for device in devices {
         let folder = "\(root)/\(device.udid)"
         guard FileManager.default.fileExists(atPath: folder), context.protection.canScan(folder) else { continue }
         if device.isAvailable == false {
           unavailable.append((device, folder))
-          continue
+        } else {
+          available.append((runtime, device, folder))
         }
-        if context.cancel.isCancelled { return findings }
-        let measure = await context.measure([folder])
-        guard measure.bytes >= 200_000_000 else { continue }
-        let booted = device.state == "Booted"
-        let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
-        let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
-        var evidence = ["Holds \(Format.bytes(measure.bytes)) of installed apps and their data."]
-        if let lastBoot { evidence.append("Last started \(Format.age(lastBoot, now: context.now)).") }
-        findings.append(Finding(
-          id: Finding.makeID(rule: "sim.device", path: device.udid), ruleID: "sim.device", category: .simulators,
-          title: "\(device.name) · \(Self.runtimeName(runtime))",
-          detail: "Apps and data inside this simulator. Erasing it keeps the simulator and returns it to a fresh state; apps reinstall when you next run them from Xcode.",
-          paths: [folder], bytes: measure.bytes, fileCount: measure.files, lastUsed: lastUsed,
-          recovery: .reinstall, risk: .caution, owner: Catalog.simulator,
-          blockers: booted ? [Blocker(.inUse, "This simulator is running.")] : [],
-          method: .simulatorErase(udid: device.udid), evidence: evidence,
-          autoLevel: booted ? nil : .balanced, idleDaysRequired: 14
-        ))
       }
     }
+
+    let deviceFindings = await forEachConcurrently(available, limit: 8) { entry -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      let measure = await context.measure([entry.folder])
+      guard !measure.cancelled, measure.bytes >= 200_000_000 else { return nil }
+      let dateParser = ISO8601DateFormatter()
+      let device = entry.device
+      let booted = device.state == "Booted"
+      let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
+      let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
+      var evidence = ["Holds \(Format.bytes(measure.bytes)) of installed apps and their data."]
+      if let lastBoot { evidence.append("Last started \(Format.age(lastBoot, now: context.now)).") }
+      return Finding(
+        id: Finding.makeID(rule: "sim.device", path: device.udid), ruleID: "sim.device", category: .simulators,
+        title: "\(device.name) · \(Self.runtimeName(entry.runtime))",
+        detail: "Apps and data inside this simulator. Erasing it keeps the simulator and returns it to a fresh state; apps reinstall when you next run them from Xcode.",
+        paths: [entry.folder], bytes: measure.bytes, fileCount: measure.files, lastUsed: lastUsed,
+        recovery: .reinstall, risk: .caution, owner: Catalog.simulator,
+        blockers: booted ? [Blocker(.inUse, "This simulator is running.")] : [],
+        method: .simulatorErase(udid: device.udid), evidence: evidence,
+        autoLevel: booted ? nil : .balanced, idleDaysRequired: 14
+      )
+    }.compactMap { $0 }
+
+    var findings: [Finding] = await runtimeFindingsTask + deviceFindings
 
     if !unavailable.isEmpty {
       let folders = unavailable.map(\.1)

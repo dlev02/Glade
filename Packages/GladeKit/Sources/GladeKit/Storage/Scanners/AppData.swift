@@ -84,9 +84,46 @@ enum AppData {
     return parts.joined(separator: ".").lowercased()
   }
 
+  /// Precomputed per-app normalized identifiers and names so checking claims across
+  /// hundreds of installed apps stays linear instead of rebuilding sets every time.
+  struct NormalizedApps: Sendable {
+    struct Entry: Sendable {
+      var app: InstalledApp
+      var mainID: String
+      var normalizedIDs: Set<String>
+      var nameLower: String
+      var fileLower: String
+      var teamUpper: String?
+      var vendor: String?
+    }
+
+    var entries: [Entry]
+
+    init(apps: [InstalledApp]) {
+      entries = apps.map { app in
+        let file = ((app.path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+        return Entry(
+          app: app,
+          mainID: app.bundleID.lowercased(),
+          normalizedIDs: Set(app.identifiers.map(AppData.normalised)),
+          nameLower: app.name.lowercased(),
+          fileLower: file,
+          teamUpper: app.teamID?.uppercased(),
+          vendor: InstalledApps.vendor(of: app.bundleID)
+        )
+      }
+    }
+  }
+
   /// The folders that go with `app`, and those that look like its but stay.
   static func folders(
     for app: InstalledApp, among apps: [InstalledApp], listing: Listing, protection: Protection
+  ) -> (goes: [Match], stays: [AppDetails.Kept]) {
+    folders(for: app, among: NormalizedApps(apps: apps), listing: listing, protection: protection)
+  }
+
+  static func folders(
+    for app: InstalledApp, among normalized: NormalizedApps, listing: Listing, protection: Protection
   ) -> (goes: [Match], stays: [AppDetails.Kept]) {
     let own = Set(app.identifiers.map(normalised))
     let main = app.bundleID.lowercased()
@@ -100,7 +137,7 @@ enum AppData {
       for match in listing.byName[name] ?? [] where seen.insert(match.path).inserted { matches.append(match) }
     }
 
-    let others = apps.filter { $0.path != app.path && $0.bundleID.lowercased() != main }
+    let others = normalized.entries.filter { $0.app.path != app.path && $0.mainID != main }
     var goes: [Match] = []
     var stays: [AppDetails.Kept] = []
     for match in matches.sorted(by: { $0.path < $1.path }) {
@@ -122,28 +159,30 @@ enum AppData {
   /// inside it), the folder is named after the other app, or it’s a group container
   /// shared by the same developer. A folder the app declares exactly isn’t another’s
   /// just because that one declares a wider identifier ("com.apple.iwork").
-  static func claimant(of match: Match, app: InstalledApp, own: Set<String>, others: [InstalledApp], listing: Listing) -> String? {
+  static func claimant(
+    of match: Match, app: InstalledApp, own: Set<String>, others: [NormalizedApps.Entry], listing: Listing
+  ) -> String? {
     let name = (match.path as NSString).lastPathComponent
+    let nameLower = name.lowercased()
     let folder = locations.first { match.label == $0.label }?.folder ?? ""
     let id = identifier(fromFolder: name, in: folder).id
     let isGroup = match.label == "Group Containers"
+    let teamUpper = listing.teams[match.path]?.uppercased()
+    let appTeamUpper = app.teamID?.uppercased()
+    let idVendor = id.flatMap(InstalledApps.vendor)
     for other in others {
-      let theirs = Set(other.identifiers.map(normalised))
       if let id {
-        if theirs.contains(id) { return other.name }
-        if theirs.contains(where: { $0.hasPrefix(id + ".") }) { return other.name }
-        if !own.contains(id), theirs.contains(where: { id.hasPrefix($0 + ".") }) { return other.name }
+        if other.normalizedIDs.contains(id) { return other.app.name }
+        if other.normalizedIDs.contains(where: { $0.hasPrefix(id + ".") }) { return other.app.name }
+        if !own.contains(id), other.normalizedIDs.contains(where: { id.hasPrefix($0 + ".") }) { return other.app.name }
       }
-      let otherFile = ((other.path as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-      if [other.name.lowercased(), otherFile].contains(name.lowercased()) { return other.name }
+      if other.nameLower == nameLower || other.fileLower == nameLower { return other.app.name }
       // A group container is shared by its developer’s apps, so while another of them
       // is installed it stays.
       if isGroup {
-        if let team = listing.teams[match.path], other.teamID?.uppercased() == team.uppercased() { return other.name }
-        if let team = app.teamID, other.teamID?.uppercased() == team.uppercased() { return other.name }
-        if let id, let vendor = InstalledApps.vendor(of: id), let otherVendor = InstalledApps.vendor(of: other.bundleID), vendor == otherVendor {
-          return other.name
-        }
+        if let teamUpper, other.teamUpper == teamUpper { return other.app.name }
+        if let appTeamUpper, other.teamUpper == appTeamUpper { return other.app.name }
+        if let idVendor, other.vendor == idVendor { return other.app.name }
       }
     }
     return nil

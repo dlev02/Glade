@@ -72,11 +72,14 @@ public struct DownloadsScanner: StorageScanner {
 
     var findings: [Finding] = []
     for (root, list) in items {
-      var older: [(Item, Measure)] = []
-      for item in list {
-        if context.cancel.isCancelled { return findings }
+      let measured = await forEachConcurrently(list, limit: 8) { item -> (Item, Measure)? in
+        guard !context.cancel.isCancelled else { return nil }
         let measure = await context.measure([item.path])
-        guard !measure.cancelled, !measure.containsStrict else { continue }
+        guard !measure.cancelled, !measure.containsStrict else { return nil }
+        return (item, measure)
+      }.compactMap { $0 }
+      var older: [(Item, Measure)] = []
+      for (item, measure) in measured {
         let touched = Self.lastTouched(item, measure)
         let idle = context.days(since: touched) ?? 0
         if let installer = installerFinding(item, measure, touched, idle, installable, mounted, context) {

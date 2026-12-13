@@ -45,7 +45,7 @@ public struct WorktreeScanner: StorageScanner {
     guard !repositories.isEmpty, !context.cancel.isCancelled else { return [] }
     let busy = await context.background { WorkingDirectories.current() }
 
-    let batches = await forEachConcurrently(repositories, limit: 3) { repository in
+    let batches = await forEachConcurrently(repositories, limit: 6) { repository in
       if context.cancel.isCancelled { return [Finding]() }
       return await Self.examine(repository, context, busy: busy)
     }
@@ -109,12 +109,10 @@ public struct WorktreeScanner: StorageScanner {
     }
     guard !candidates.isEmpty else { return [] }
     let facts = await repositoryFacts(main.path)
-    var findings: [Finding] = []
-    for entry in candidates {
-      if context.cancel.isCancelled { break }
-      if let finding = await examine(entry, main: main, facts: facts, context, busy: busy) { findings.append(finding) }
-    }
-    return findings
+    return await forEachConcurrently(Array(candidates), limit: 6) { entry -> Finding? in
+      guard !context.cancel.isCancelled else { return nil }
+      return await examine(entry, main: main, facts: facts, context, busy: busy)
+    }.compactMap { $0 }
   }
 
   static func repositoryFacts(_ repository: String) async -> RepositoryFacts {
@@ -155,34 +153,91 @@ public struct WorktreeScanner: StorageScanner {
   /// Built bundles: an app’s embedded provisioning profile is a copy, not the original.
   static let builtBundles: Set<String> = ["app", "appex", "framework", "xcframework", "bundle", "dSYM"]
 
-  /// Files with protected names (`.env`, keys, agent memory files) and other
-  /// repositories inside a worktree. `git worktree remove` deletes ignored files too,
-  /// so these have to be found before offering it.
-  static func protectedEntries(in worktree: String, _ protection: Protection, _ cancel: CancelFlag) -> (files: [String], repositories: [String]) {
+  /// Measures the worktree and checks for protected names and nested repositories in a
+  /// single file-system walk, avoiding two full passes over large worktrees.
+  static func inspectAndMeasure(
+    in worktree: String, _ protection: Protection, _ cancel: CancelFlag
+  ) -> (measure: Measure, files: [String], repositories: [String]) {
+    var result = Measure()
     var files: [String] = []
     var repositories: [String] = []
+    var hardLinks = Set<FileIdentity>()
+    var newestModified: Int = 0
+    var newestAccessed: Int = 0
     var counter = 0
-    DiskWalk.walk([worktree]) { entry in
+    /// Depth of a regenerated/built subtree we still measure for size but skip for
+    /// protected-file checks (dependencies' own `.env` examples aren't the person's).
+    var ignoreProtectedBelowDepth: Int?
+
+    DiskWalk.walk([worktree], unreadable: { _ in result.unreadable += 1 }) { entry in
       counter += 1
-      if counter & 0x3FF == 0, cancel.isCancelled { return .stop }
-      guard entry.depth > 0 else { return .proceed }
-      let name = entry.name
-      if name == ".git" {
-        if entry.depth > 1 { repositories.append((entry.path as NSString).deletingLastPathComponent) }
-        return entry.isDirectory ? .skip : .proceed
+      if counter & 0xFFF == 0, cancel.isCancelled {
+        result.cancelled = true
+        return .stop
       }
+      let depth = entry.depth
+      if let cut = ignoreProtectedBelowDepth, depth <= cut { ignoreProtectedBelowDepth = nil }
+      let info = entry.entry.pointee.fts_statp.pointee
+
       if entry.isDirectory {
-        if regenerated.contains(name) { return .skip }
-        let ext = (name as NSString).pathExtension
-        if !ext.isEmpty, builtBundles.contains(ext) { return .skip }
+        result.bytes += Int64(info.st_blocks) * 512
+        if depth > 0 {
+          let name = entry.name
+          if protection.isStrictName(name) {
+            result.containsStrict = true
+            files.append(entry.path)
+            return .skip
+          }
+          if ignoreProtectedBelowDepth == nil {
+            if name == ".git" {
+              if depth > 1 { repositories.append((entry.path as NSString).deletingLastPathComponent) }
+              ignoreProtectedBelowDepth = depth
+              return .proceed
+            }
+            if regenerated.contains(name) {
+              ignoreProtectedBelowDepth = depth
+              return .proceed
+            }
+            let ext = (name as NSString).pathExtension
+            if !ext.isEmpty, builtBundles.contains(ext) {
+              ignoreProtectedBelowDepth = depth
+              return .proceed
+            }
+            if protection.isProtectedName(name) {
+              files.append(entry.path)
+              ignoreProtectedBelowDepth = depth
+              return .proceed
+            }
+          }
+        }
+        return .proceed
       }
-      if protection.isProtectedName(name) {
-        files.append(entry.path)
-        return entry.isDirectory ? .skip : .proceed
+
+      if info.st_nlink > 1 {
+        guard hardLinks.insert(FileIdentity(device: info.st_dev, inode: UInt64(info.st_ino))).inserted else { return .proceed }
+      }
+      result.bytes += Int64(info.st_blocks) * 512
+      result.files += 1
+      newestModified = max(newestModified, info.st_mtimespec.tv_sec)
+      newestAccessed = max(newestAccessed, info.st_atimespec.tv_sec)
+      if depth > 0 {
+        let name = entry.name
+        if info.st_size > 64_000_000, protection.isStrictName(name) {
+          result.containsStrict = true
+        }
+        if ignoreProtectedBelowDepth == nil {
+          if name == ".git" {
+            if depth > 1 { repositories.append((entry.path as NSString).deletingLastPathComponent) }
+          } else if protection.isProtectedName(name) {
+            files.append(entry.path)
+          }
+        }
       }
       return .proceed
     }
-    return (files, repositories)
+    if newestModified > 0 { result.newestModification = Date(timeIntervalSince1970: TimeInterval(newestModified)) }
+    if newestAccessed > 0 { result.newestAccess = Date(timeIntervalSince1970: TimeInterval(newestAccessed)) }
+    return (result, files, repositories)
   }
 
   static func examine(_ entry: Entry, main: Entry, facts: RepositoryFacts, _ context: ScanContext, busy: [String]) async -> Finding? {
@@ -195,9 +250,16 @@ public struct WorktreeScanner: StorageScanner {
     // Read git’s bookkeeping before running anything in the worktree.
     let gitDir = Git.gitDirectory(of: path)
     let indexDate = gitDir.flatMap { FileFacts.modified($0 + "/index") }
+    let protection = context.protection
+    let cancel = context.cancel
+
+    // Run git status, last commit timestamp, and the single-pass walk concurrently.
+    async let statusTask = Git.run(["status", "--porcelain", "--untracked-files=normal", "-z"], in: path)
+    async let logTask = Git.run(["log", "-1", "--format=%ct"], in: path)
+    async let walkTask = context.background { inspectAndMeasure(in: path, protection, cancel) }
 
     // 1. Anything uncommitted: modified, staged, or untracked and not ignored.
-    if let status = await Git.run(["status", "--porcelain", "--untracked-files=normal", "-z"], in: path), status.succeeded {
+    if let status = await statusTask, status.succeeded {
       let (changed, untracked) = countStatus(status.stdout)
       if changed > 0 {
         let files = changed == 1 ? "1 uncommitted file" : "\(changed) uncommitted files"
@@ -249,15 +311,15 @@ public struct WorktreeScanner: StorageScanner {
       blockers.append(Blocker(.inUse, "An agent or terminal is working here"))
     }
 
-    // 5. Files git ignores that Glade protects, and repositories inside it.
-    let protection = context.protection
-    let cancel = context.cancel
-    let found = await context.background { protectedEntries(in: path, protection, cancel) }
-    if let nested = found.repositories.first {
+    // 5. Files git ignores that Glade protects, repositories inside it, and size.
+    let walked = await walkTask
+    let measure = walked.measure
+    guard !measure.cancelled else { return nil }
+    if let nested = walked.repositories.first {
       blockers.append(Blocker(.uncommittedWork, "Contains another repository (\(relative(nested, to: path))), which removing the worktree would delete."))
     }
-    if !found.files.isEmpty {
-      let untracked = await untrackedAmong(found.files, in: path)
+    if !walked.files.isEmpty {
+      let untracked = await untrackedAmong(walked.files, in: path)
       if let example = untracked.first {
         let count = untracked.count == 1 ? "a file" : "\(untracked.count) files"
         blockers.append(Blocker(.uncommittedWork, "Holds \(count) git doesn’t track that Glade protects, such as \(relative(example, to: path))."))
@@ -286,7 +348,7 @@ public struct WorktreeScanner: StorageScanner {
 
     // Idle time: the newest of its last commit and its index.
     var lastCommit: Date?
-    if let log = await Git.run(["log", "-1", "--format=%ct"], in: path), log.succeeded,
+    if let log = await logTask, log.succeeded,
        let seconds = TimeInterval(log.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) {
       lastCommit = Date(timeIntervalSince1970: seconds)
     }
@@ -296,8 +358,6 @@ public struct WorktreeScanner: StorageScanner {
     }
     if let agent = agentName(path) { evidence.append("Made by \(agent).") }
 
-    let measure = await context.measure([path])
-    guard !measure.cancelled else { return nil }
     if measure.containsStrict {
       blockers.append(Blocker(.inUse, "Contains a library or backup that must stay whole."))
     }
