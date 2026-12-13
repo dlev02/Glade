@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 — 2026-12-13
+
+### One sidebar, Quick Open and an instant interface
+
+- **One unified sidebar.** Assistant conversations now live directly under the seven sections in a single sidebar, with pinned chats on top, an inline storage meter at the foot, and **Show all…** to jump into older threads.
+- **Quick Open (`⌘K`).** Press `⌘K` (or click **Search** at the top of the sidebar) to jump to any section, action, running app, storage item, conversation or past receipt from the keyboard.
+- **Folded inspectors on normal and wide screens.** Storage's item details and the Assistant's Sent log now sit cleanly inside the window frame beside your list instead of sliding out as separate drawers, falling back to the toolbar button only when the window is narrow. Wide displays also arrange Overview, Performance, Battery, Network and History into balanced multi-column layouts.
+- **Instant switching and smooth resizing.** Visited sections stay ready in memory without re-laying out on every animation frame, making tab switches, sidebar toggles and window resizing feel immediate.
+
+### Faster scans that find far more
+
+- **Twice as fast.** Storage scans and whole-disk usage checks now read folder metadata in bulk, cutting scan and disk-usage times roughly in half while skipping cloud placeholders and staying strictly on your startup disk.
+- **More real reclaimable space.** Glade now spots custom Xcode DerivedData and LLVM CAS stores, old `.xcarchive` bundles, Android Studio, Gradle, Xcode device support, Electron, Playwright and simulator caches, plus installed Steam games with their real last-played dates and Workshop folders.
+- **System temporary build-up called out clearly.** Large leftover folders in `/tmp` and macOS updater staging copies are reported so you know where missing space went, without ever being selected for deletion.
+
+### Assistant
+
+- **Copy, edit and manage conversations easily.** User messages now support copying and editing mid-thread (rewinding from that turn and resending), and answers have clearer hover actions with tooltips.
+- **Mark unread and clear old chats in one step.** Right-click any chat to mark it unread, delete chats below it, delete other unpinned chats, or right-click **Conversations** to clear all unpinned chats at once. The top-left window header now shows the open conversation's name.
+
+### Lower power use and deeper diagnosis
+
+- **Quiet in the background.** Live network and system monitors pause automatically whenever Glade's window is minimised, covered, on another Space or tucked aside in Stage Manager, and active Network monitoring uses half the background CPU.
+- **One-shot Mac diagnosis.** Run `glade diagnose` (or `glade_diagnose` and `glade_usage` from an AI coding agent over MCP) for a read-only check of top CPU, GPU and memory drivers, leaking helpers, Spotlight indexing thrash in volatile developer folders, APFS local snapshots, sleep blockers and top storage categories.
+
+### Fixed
+
+- Quitting and reopening multi-process Chromium and Electron apps (such as Aside) now waits for helper processes to finish exiting before relaunching, instead of failing with a LaunchServices miscellaneous error.
+- Switching sections no longer leaks dimmed toolbar controls onto other screens or shifts the sidebar under the window controls.
+
 ## 0.5.1 — 2026-12-10
 
 - **A new icon.** Glade is now a curious little hedgehog peering through his monocle. He sits on a light background in light mode and a dark one in dark mode, and follows your Mac's icon style.
