@@ -7,12 +7,15 @@ import SwiftUI
 struct BatteryScreen: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.isPageShowing) private var isShowing
+  @Environment(\.pageLayout) private var pageLayout
   @State private var range: ChargeRange = .day
   @State private var period: EnergyPeriod
   @State private var notice: String?
   @State private var noticeTask: Task<Void, Never>?
-  @State private var width: CGFloat = 0
   @State private var now = Date()
+  @State private var isWatching = false
+  @State private var cachedReport: EnergyReport?
   /// For snapshots: shows Technical whatever the setting says.
   private let detailOverride: BatterySettings.Detail?
 
@@ -27,39 +30,61 @@ struct BatteryScreen: View {
   var body: some View {
     let battery = model.battery
     let hasBattery = battery.status?.reading.hasBattery ?? BatteryReader.hasBattery
-    ScrollView {
+    let widthClass = pageLayout.widthClass
+    let report = cachedReport ?? model.energyReport(period)
+    Page {
       VStack(alignment: .leading, spacing: Metrics.xl) {
         if hasBattery {
           VStack(alignment: .leading, spacing: Metrics.l) {
-            ChargeCard(
-              status: battery.status, history: battery.history, sleeps: battery.sleeps, detail: detail,
-              range: $range, now: now
-            )
+            if widthClass == .wide, !battery.suggestions.isEmpty {
+              HStack(alignment: .top, spacing: Metrics.l) {
+                ChargeCard(
+                  status: battery.status, history: battery.history, sleeps: battery.sleeps, detail: detail,
+                  range: $range, now: now
+                )
+                .frame(maxWidth: .infinity)
+                suggestions(battery.suggestions)
+                  .frame(width: 400)
+              }
+            } else {
+              ChargeCard(
+                status: battery.status, history: battery.history, sleeps: battery.sleeps, detail: detail,
+                range: $range, now: now
+              )
+            }
             BatteryPanels(
               status: battery.status, history: battery.history, thermal: model.snapshot?.thermal, detail: detail,
-              columns: width > 0 && width < 700 ? 2 : 3, now: now
+              columns: widthClass == .compact ? 2 : 3, now: now
             )
           }
         }
-        if !battery.suggestions.isEmpty { suggestions(battery.suggestions) }
-        energy
-        if width >= 820 {
+        if widthClass != .wide || !hasBattery, !battery.suggestions.isEmpty {
+          suggestions(battery.suggestions)
+        }
+        if widthClass == .wide {
           HStack(alignment: .top, spacing: Metrics.l) {
+            energy(report: report)
+              .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: Metrics.l) {
+              awake
+              sleeps(battery)
+            }
+            .frame(width: 460)
+          }
+        } else {
+          energy(report: report)
+          if pageLayout.splitsBatteryLists {
+            HStack(alignment: .top, spacing: Metrics.l) {
+              awake
+              sleeps(battery)
+            }
+          } else {
             awake
             sleeps(battery)
           }
-        } else {
-          awake
-          sleeps(battery)
         }
       }
-      .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
-      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-      .padding(Metrics.xl)
-      .frame(maxWidth: .infinity)
     }
-    .navigationTitle(model.batteryTitle)
-    .navigationSubtitle(hasBattery ? (battery.status?.sentence ?? "") : "")
     .overlay(alignment: .bottom) {
       if let notice {
         Text(notice)
@@ -72,18 +97,41 @@ struct BatteryScreen: View {
           .transition(.opacity.combined(with: .move(edge: .bottom)))
       }
     }
-    .task {
+    .task(id: isShowing) {
+      guard isShowing else { return }
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(30))
         now = .now
       }
     }
-    .onChange(of: battery.status?.reading.date) { now = .now }
-    .onAppear { model.batteryAppeared() }
+    .onChange(of: battery.status?.reading.date) {
+      now = .now
+      refreshReport()
+    }
+    .onChange(of: period, initial: true) { refreshReport() }
+    .onChange(of: model.apps) { if isShowing { refreshReport() } }
+    .onChange(of: isShowing, initial: true) {
+      watch(isShowing)
+      if isShowing { refreshReport() }
+    }
     .onDisappear {
-      model.batteryDisappeared()
+      watch(false)
       noticeTask?.cancel()
     }
+  }
+
+  private func watch(_ on: Bool) {
+    guard on != isWatching else { return }
+    isWatching = on
+    if on {
+      model.batteryAppeared()
+    } else {
+      model.batteryDisappeared()
+    }
+  }
+
+  private func refreshReport() {
+    cachedReport = model.energyReport(period)
   }
 
   // MARK: Sections
@@ -108,8 +156,7 @@ struct BatteryScreen: View {
     }
   }
 
-  private var energy: some View {
-    let report = model.energyReport(period)
+  private func energy(report: EnergyReport) -> some View {
     let onBattery = model.battery.status?.reading.state == .onBattery
     return VStack(alignment: .leading, spacing: Metrics.s) {
       HStack(alignment: .firstTextBaseline) {

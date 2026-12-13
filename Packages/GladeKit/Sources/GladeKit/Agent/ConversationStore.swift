@@ -25,13 +25,28 @@ public struct SavedConversation: Codable, Sendable, Identifiable, Equatable {
   /// A name the person gave it; otherwise the first question names it.
   public var name: String?
   public var pinned: Bool
+  public var unread: Bool
   public var turns: [Turn]
 
-  public init(id: UUID = UUID(), name: String? = nil, pinned: Bool = false, turns: [Turn] = []) {
+  public init(id: UUID = UUID(), name: String? = nil, pinned: Bool = false, unread: Bool = false, turns: [Turn] = []) {
     self.id = id
     self.name = name
     self.pinned = pinned
+    self.unread = unread
     self.turns = turns
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, pinned, unread, turns
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(UUID.self, forKey: .id)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    unread = try container.decodeIfPresent(Bool.self, forKey: .unread) ?? false
+    turns = try container.decodeIfPresent([Turn].self, forKey: .turns) ?? []
   }
 
   public var title: String {

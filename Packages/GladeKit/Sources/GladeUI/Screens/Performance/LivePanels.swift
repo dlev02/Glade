@@ -32,10 +32,10 @@ struct LivePanels: View {
   }
 
   private var processor: some View {
-    ProcessorPanel(cpu: readings.snapshot?.cpu, history: readings.history)
+    ProcessorPanel(cpu: readings.snapshot?.cpu, history: readings.history, topDriver: readings.topCPUDriver)
   }
 
   private var graphics: some View {
-    GraphicsPanel(gpu: readings.snapshot?.gpu, measured: readings.snapshot != nil, history: readings.history)
+    GraphicsPanel(gpu: readings.snapshot?.gpu, measured: readings.snapshot != nil, history: readings.history, topDriver: readings.topGPUDriver)
   }
 }

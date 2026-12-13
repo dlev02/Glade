@@ -15,11 +15,15 @@ public enum Metrics {
   /// Corner radius of a card. Things inside a card use `innerRadius`.
   public static let cardRadius: CGFloat = 18
   public static let innerRadius: CGFloat = 10
-  /// The widest a page’s content gets before it stops growing; past that it sits in
-  /// the middle of the window. Storage is the exception: its list uses the full width.
-  public static let contentWidth: CGFloat = 960
-  /// History’s rows are narrower, so a clean’s size sits near its name.
+  /// The widest a regular page’s content gets before it stops growing; wide displays
+  /// use `wideWidth` with multi-column grids.
+  public static let contentWidth: CGFloat = 1120
+  /// Wide-display content cap (32-inch and ultrawide monitors).
+  public static let wideWidth: CGFloat = 1680
+  /// History’s rows when shown in a single column, so a clean’s size sits near its name.
   public static let listWidth: CGFloat = 720
+  /// The Assistant’s reading column and composer width.
+  public static let assistantWidth: CGFloat = 760
 }
 
 /// How the app looks: follow the system, or always light or dark.

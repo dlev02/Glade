@@ -11,13 +11,17 @@ struct ConversationView: View {
   var chosen: ProviderStatus?
   /// Whether a piece of advice still describes the selection.
   var isLive: (StorageAdvice) -> Bool
+  /// Whether user messages can be edited right now.
+  var canEdit = true
+  /// Loads a user message into the composer to edit and resend.
+  var editMessage: ((AppModel.Message) -> Void)? = nil
   /// Opens what was sent for an answer.
   var showWhatWasSent: (AppModel.Message) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isAtBottom = true
 
   /// The widest the reading column gets, shared with the composer.
-  static let columnWidth: CGFloat = 660
+  static let columnWidth: CGFloat = Metrics.assistantWidth
   /// How far the composer’s words sit inside its glass. Answers start on that same
   /// edge, so the reading text and the question line up.
   static let textInset: CGFloat = Metrics.m + Metrics.xs
@@ -31,6 +35,8 @@ struct ConversationView: View {
             MessageRow(
               message: message,
               isLiveAdvice: message.advice.map(isLive) ?? false,
+              canEdit: canEdit,
+              onEdit: editMessage.map { edit in { edit(message) } },
               showWhatWasSent: { showWhatWasSent(message) }
             )
             .id(message.id.uuidString)
@@ -50,6 +56,7 @@ struct ConversationView: View {
         .frame(maxWidth: Self.columnWidth + Metrics.xl * 2)
         .frame(maxWidth: .infinity)
       }
+      .scrollEdgeEffectHidden(true, for: .top)
       .defaultScrollAnchor(.top, for: .alignment)
       .defaultScrollAnchor(.bottom, for: .initialOffset)
       .onScrollGeometryChange(for: ScrollPosition.self) { geometry in

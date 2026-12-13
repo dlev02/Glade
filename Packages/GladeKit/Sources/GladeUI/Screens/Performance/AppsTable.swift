@@ -3,48 +3,109 @@ import GladeKit
 import SwiftUI
 
 /// Every running app (and, if asked, every process) with what it’s using, sortable,
-/// plus the actions a person can take on the selected one.
+/// plus a floating Liquid Glass action bar when a row is selected.
 ///
-/// Rows are worked out once per refresh, sort or filter change rather than on every
-/// body pass. While the pointer is over the table the order holds still, so a row
-/// doesn’t slide out from under a click; figures keep updating in place.
+/// Filter and sort rebuilds yield one frame so macOS 26’s segmented picker animation
+/// stays smooth. While the pointer is over the table the row order holds still so a
+/// row never slides out from under a click; figures keep updating in place.
 struct AppsTable: View {
   @Environment(AppModel.self) private var model
   @Environment(\.isPageShowing) private var isShowing
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.drawsOffscreen) private var drawsOffscreen
   var apps: [AppUsage]
   var logicalCores: Int
   @Binding var filter: AppFilter
   @Binding var search: String
-  /// Bumped by ⌘F to put the cursor in the search field.
-  var searchFocus: Int
   @Binding var selection: AppUsage.ID?
+  var notice: String?
   /// Shows the sentence describing what an action did.
   var report: (String) -> Void
 
-  // Start from what was on screen last time, so the first frame isn’t empty.
   @State private var rows: [UsageRow] = AppsTableMemory.rows
   @State private var sortOrder = AppsTableMemory.sortOrder
   @State private var isHovering = false
   @State private var forceQuitTarget: UsageRow?
   @State private var working: Set<String> = []
-  /// Graphics and Last Used only show when some row has something in them.
   @State private var columns = OptionalColumns.memory
+  @State private var rebuildTask: Task<Void, Never>?
 
   private static let processorHelp = "Share of the whole Mac’s processor, across all its cores."
   private static let networkHelp = "Received and sent together, each second."
 
   var body: some View {
+    let dialogTitle = forceQuitTarget.map { "Force quit \($0.name)?" } ?? ""
+    configuredTable
+      .onChange(of: apps, initial: true) { rebuild(resort: false) }
+      .onChange(of: logicalCores) { rebuild(resort: false) }
+      .onChange(of: model.network.traffic) { rebuild(resort: false) }
+      .onChange(of: sortOrder) {
+        AppsTableMemory.sortOrder = sortOrder
+        scheduleRebuild(resort: true)
+      }
+      .onChange(of: filter) { scheduleRebuild(resort: true) }
+      .onChange(of: isShowing) {
+        if isShowing, AppsTableMemory.sortOrder != sortOrder { sortOrder = AppsTableMemory.sortOrder }
+      }
+      .onChange(of: search) { scheduleRebuild(resort: true) }
+      .onDisappear { rebuildTask?.cancel() }
+      .confirmationDialog(
+        dialogTitle,
+        isPresented: forceQuitPresented,
+        titleVisibility: .visible,
+        presenting: forceQuitTarget
+      ) { row in
+        Button("Force Quit", role: .destructive) { run(row) { await model.quit(row.app, force: true) } }
+        Button("Cancel", role: .cancel) {}
+      } message: { row in
+        Text("\(row.name) closes at once, without saving. Any unsaved changes are lost.")
+      }
+  }
+
+  private var configuredTable: some View {
+    tableView
+      .contextMenu(forSelectionType: AppUsage.ID.self) { ids in
+        if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
+          menu(for: row)
+        }
+      }
+      .onHover { hovering in
+        isHovering = hovering
+        if !hovering { rebuild(resort: true) }
+      }
+      .onExitCommand { selection = nil }
+      .onKeyPress(.delete, phases: .down) { press in
+        guard press.modifiers.contains(.command),
+              !(NSApp.keyWindow?.firstResponder is NSTextView),
+              let row = selectedRow, row.canQuit, !working.contains(row.id) else {
+          return .ignored
+        }
+        if press.modifiers.contains(.option) {
+          forceQuitTarget = row
+        } else {
+          run(row) { await model.quit(row.app) }
+        }
+        return .handled
+      }
+      .overlay { emptyOverlay }
+      .overlay(alignment: .bottom) { bottomOverlay }
+      .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: selectedRow?.id)
+      .transaction { $0.animation = nil }
+      .scrollContentBackground(.hidden)
+      .background(Palette.card)
+  }
+
+  private var forceQuitPresented: Binding<Bool> {
+    Binding(get: { forceQuitTarget != nil }, set: { if !$0 { forceQuitTarget = nil } })
+  }
+
+  private var tableView: some View {
     Table(rows, selection: $selection, sortOrder: $sortOrder) {
       TableColumn("Name", value: \.name, comparator: .localizedStandard) { row in
         HStack(spacing: Metrics.s) {
           AppIconView(path: row.app.bundlePath, size: 18)
-          let note = ProcessGuide.note(for: row.app)
-          // An unfamiliar name says what it is, quietly: "node  JavaScript tools · from T3 Code".
-          (Text(row.name) + Text(note?.caption.map { "  \($0)" } ?? "").foregroundStyle(.tertiary))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .help(note?.caption ?? "")
-          if let unusual = note?.unusual {
+          nameLabel(row)
+          if let unusual = row.note?.unusual {
             Image(systemName: "exclamationmark.triangle.fill")
               .font(.system(size: 10, weight: .medium))
               .foregroundStyle(Palette.warning)
@@ -91,144 +152,145 @@ struct AppsTable: View {
         TableColumn("Last Used", value: \.lastUsed) { row in
           let text = PerformanceFormat.lastUsed(row.app)
           Text(text)
-            // "—" means Glade can’t tell, so it recedes.
             .foregroundStyle(row.app.isFrontmost ? AnyShapeStyle(.primary) : text == "—" ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
             .monospacedDigit()
         }
         .width(min: 76, ideal: 96)
       }
     }
-    .contextMenu(forSelectionType: AppUsage.ID.self) { ids in
-      if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
-        menu(for: row)
+  }
+
+  @ViewBuilder
+  private var emptyOverlay: some View {
+    if rows.isEmpty {
+      if apps.isEmpty {
+        ProgressView("Measuring…")
+          .controlSize(.small)
+          .foregroundStyle(.secondary)
+      } else if !search.isEmpty {
+        ContentUnavailableView.search(text: search)
+      } else {
+        ContentUnavailableView("Nothing Running", systemImage: "cpu")
       }
-    }
-    .onHover { hovering in
-      isHovering = hovering
-      if !hovering { rebuild(resort: true) }
-    }
-    .overlay {
-      if rows.isEmpty {
-        if apps.isEmpty {
-          ProgressView("Measuring…")
-            .controlSize(.small)
-            .foregroundStyle(.secondary)
-        } else if !search.isEmpty {
-          ContentUnavailableView.search(text: search)
-        } else {
-          ContentUnavailableView("Nothing Running", systemImage: "cpu")
-        }
-      }
-    }
-    .onChange(of: apps, initial: true) { rebuild(resort: false) }
-    .onChange(of: logicalCores) { rebuild(resort: false) }
-    .onChange(of: model.network.traffic) { rebuild(resort: false) }
-    .onChange(of: sortOrder) {
-      AppsTableMemory.sortOrder = sortOrder
-      rebuild(resort: true)
-    }
-    .onChange(of: filter) { rebuild(resort: true) }
-    // An Overview tile asks for its own column first when it opens Performance.
-    .onChange(of: isShowing) {
-      if isShowing, AppsTableMemory.sortOrder != sortOrder { sortOrder = AppsTableMemory.sortOrder }
-    }
-    .onChange(of: search) { rebuild(resort: true) }
-    // Live re-sorts jump straight to the new order; rows sliding every second is noise.
-    .transaction { $0.animation = nil }
-    // The table sits on the card colour, which softens the alternate-row stripes.
-    .scrollContentBackground(.hidden)
-    .background(Palette.card)
-    .toolbar {
-      if isShowing { toolbarItems }
-    }
-    .confirmationDialog(
-      forceQuitTarget.map { "Force quit \($0.name)?" } ?? "",
-      isPresented: Binding(get: { forceQuitTarget != nil }, set: { if !$0 { forceQuitTarget = nil } }),
-      titleVisibility: .visible,
-      presenting: forceQuitTarget
-    ) { row in
-      Button("Force Quit", role: .destructive) { run(row) { await model.quit(row.app, force: true) } }
-      Button("Cancel", role: .cancel) {}
-    } message: { row in
-      Text("\(row.name) closes at once, without saving. Any unsaved changes are lost.")
     }
   }
 
-  /// The filter, actions and search, shown only while Performance is on screen.
-  @ToolbarContentBuilder
-  private var toolbarItems: some ToolbarContent {
-    ToolbarItem(placement: .principal) {
-      Picker("Show", selection: $filter) {
-        ForEach(AppFilter.allCases) { filter in
-          Text(filter.title)
-            .help(filter.help)
-            .tag(filter)
-        }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .accessibilityIdentifier("performance.filter")
-    }
-    ToolbarItem(placement: .primaryAction) {
-      actionsMenu
-    }
-    // A plain toolbar search field rather than `.searchable`, so it stays no wider
-    // than app names need, at the far end after Actions.
-    ToolbarSpacer(.fixed, placement: .primaryAction)
-    ToolbarItem(placement: .primaryAction) {
-      ToolbarSearchField(
-        text: $search, prompt: "Search", focusRequest: searchFocus,
-        identifier: "performance.search", help: "Search apps by name", minWidth: 160, maxWidth: 240
-      )
+  @ViewBuilder
+  private var bottomOverlay: some View {
+    if let notice {
+      Text(notice)
+        .font(.callout)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Metrics.l)
+        .padding(.vertical, Metrics.s)
+        .glassEffect(.regular, in: .capsule)
+        .padding(Metrics.m)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .accessibilityAddTraits(.isStaticText)
+    } else if let row = selectedRow {
+      selectionBar(for: row)
+        .padding(Metrics.m)
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
     }
   }
 
   // MARK: Cells
 
-  /// - Parameter quiet: Nothing to see (0% or no reading), so it’s dimmed and the
-  ///   rows that matter stand out.
+  @ViewBuilder
+  private func nameLabel(_ row: UsageRow) -> some View {
+    if let caption = row.note?.caption {
+      Text("\(row.name)\(Text("  \(caption)").foregroundStyle(.tertiary))")
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .help(caption)
+    } else {
+      Text(row.name)
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+  }
+
   private func figure(_ text: String, _ row: UsageRow, quiet: Bool = false) -> some View {
     Text(text)
       .monospacedDigit()
       .foregroundStyle(quiet ? AnyShapeStyle(.tertiary) : row.app.isSystem ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
   }
 
-  // MARK: Actions
+  // MARK: Floating Selection Capsule
 
   private var selectedRow: UsageRow? {
     guard let selection else { return nil }
     return rows.first { $0.id == selection }
   }
 
-  /// One menu for the selected row, always in the same place, so the toolbar never
-  /// reflows as the selection changes. Quitting comes first, apart from the gentler
-  /// actions.
-  private var actionsMenu: some View {
-    let row = selectedRow
-    let busy = row.map { working.contains($0.id) } ?? true
-    let canQuit = !busy && (row?.canQuit ?? false)
-    return Menu {
-      Button("Quit", systemImage: "xmark.octagon") {
-        if let row { run(row) { await model.quit(row.app) } }
+  private func selectionBar(for row: UsageRow) -> some View {
+    let busy = working.contains(row.id)
+    let canQuit = !busy && row.canQuit
+    return HStack(spacing: Metrics.m) {
+      AppIconView(path: row.app.bundlePath, size: 18)
+      Text(row.name)
+        .font(.callout.weight(.medium))
+        .lineLimit(1)
+      Text(Format.bytes(row.memory))
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+      if row.processor >= 0.5 {
+        Text("· \(PerformanceFormat.percent(row.processor)) CPU")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
       }
-      .disabled(!canQuit)
-      Button("Force Quit…", systemImage: "xmark.octagon.fill") { forceQuitTarget = row }
-        .disabled(!canQuit)
       Divider()
-      Button("Relaunch", systemImage: "arrow.clockwise") {
-        if let row { run(row) { await model.relaunch(row.app) } }
+        .frame(height: 16)
+      if canQuit {
+        Button("Quit") {
+          run(row) { await model.quit(row.app) }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .help("Quit \(row.name) (⌘⌫)")
+      } else if let refusal = row.quitRefusal {
+        Text(refusal)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
       }
-      .disabled(busy || !(row?.canRelaunch ?? false))
-      Toggle("Keep Running", systemImage: "pin", isOn: keepBinding(row))
-        .disabled(row.map { $0.app.isSystem || $0.app.isGlade } ?? true)
-    } label: {
-      Label("Actions", systemImage: Symbols.more)
+      Menu {
+        menu(for: row)
+      } label: {
+        Image(systemName: Symbols.more)
+          .frame(width: 24, height: 22)
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+      .help("More actions for \(row.name)")
+      .accessibilityLabel("More actions for \(row.name)")
+      Button {
+        selection = nil
+      } label: {
+        Image(systemName: "xmark")
+          .font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 20, height: 20)
+      }
+      .buttonStyle(.plain)
+      .help("Clear selection (Esc)")
     }
-    .menuIndicator(.hidden)
-    .disabled(row == nil)
-    .help(row.map { $0.quitRefusal ?? "Quit, relaunch or keep \($0.name) running" } ?? "Select an app to act on it")
-    .accessibilityLabel(row.map { "Actions for \($0.name)" } ?? "Actions")
-    .accessibilityIdentifier("toolbar.actions")
+    .padding(.leading, Metrics.m)
+    .padding(.trailing, Metrics.s)
+    .padding(.vertical, 6)
+    .background {
+      if drawsOffscreen {
+        Capsule()
+          .fill(Palette.card)
+          .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: Metrics.hairline))
+          .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+      }
+    }
+    .glassEffect(.regular, in: .capsule)
+    .accessibilityIdentifier("performance.selectionBar")
   }
 
   @ViewBuilder private func menu(for row: UsageRow) -> some View {
@@ -268,9 +330,19 @@ struct AppsTable: View {
 
   // MARK: Rows
 
-  /// - Parameter resort: Apply the sort order even while the pointer is over the table.
   private var traffic: [String: AppTraffic] {
     Dictionary(model.network.traffic.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  /// Yields one frame before rebuilding on filter/sort/search changes so the toolbar’s
+  /// segmented control animates smoothly without competing for main-thread time.
+  private func scheduleRebuild(resort: Bool) {
+    rebuildTask?.cancel()
+    rebuildTask = Task {
+      await Task.yield()
+      guard !Task.isCancelled else { return }
+      rebuild(resort: resort)
+    }
   }
 
   private func rebuild(resort: Bool) {
@@ -280,7 +352,6 @@ struct AppsTable: View {
       .map { UsageRow($0, logicalCores: logicalCores, traffic: traffic[$0.id]) }
 
     if !resort, isHovering, !rows.isEmpty {
-      // Keep the order on screen; anything new goes at the end.
       let position = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
       rows = fresh.sorted { (position[$0.id] ?? .max, $0.id) < (position[$1.id] ?? .max, $1.id) }
     } else {

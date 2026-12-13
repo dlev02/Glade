@@ -6,12 +6,12 @@ import SwiftUI
 struct Composer: View {
   @Environment(AppModel.self) private var model
   @Environment(\.openSettings) private var openSettings
+  @Bindable var state: AssistantViewState
   /// The provider that will answer.
   var active: ProviderStatus
   /// Every provider that could answer.
   var ready: [ProviderStatus]
   var isBusy: Bool
-  @State private var text = ""
   @State private var typesModel = false
   @State private var typedModel = ""
   @FocusState private var isFocused: Bool
@@ -21,7 +21,26 @@ struct Composer: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Metrics.s) {
-      TextField("Ask about this Mac", text: $text, axis: .vertical)
+      if state.editingMessageID != nil {
+        HStack(spacing: Metrics.s) {
+          Image(systemName: "pencil")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Text("Editing message")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          Button("Cancel") { state.cancelEditing() }
+            .buttonStyle(.plain)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .help("Cancel editing (Esc)")
+        }
+        .padding(.horizontal, ConversationView.textInset - Metrics.m)
+        .padding(.bottom, 2)
+      }
+
+      TextField("Ask about this Mac", text: $state.draftText, axis: .vertical)
         .textFieldStyle(.plain)
         .lineLimit(1...6)
         .focused($isFocused)
@@ -31,11 +50,16 @@ struct Composer: View {
         .padding(.top, 2)
         .onKeyPress(.return, phases: .down) { press in
           if press.modifiers.contains(.shift) {
-            text.append("\n")
+            state.draftText.append("\n")
           } else {
             send()
           }
           return .handled
+        }
+        .onExitCommand {
+          if state.editingMessageID != nil {
+            state.cancelEditing()
+          }
         }
 
       HStack(spacing: Metrics.m) {
@@ -68,6 +92,7 @@ struct Composer: View {
     .frame(maxWidth: ConversationView.columnWidth + Metrics.xl * 2)
     .frame(maxWidth: .infinity)
     .onAppear { isFocused = true }
+    .onChange(of: state.composerFocus) { isFocused = true }
     .alert("Model for \(active.name)", isPresented: $typesModel) {
       TextField("Model name", text: $typedModel)
       Button("Use") { setModel(typedModel.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -165,14 +190,20 @@ struct Composer: View {
   }
 
   private var canSend: Bool {
-    !isBusy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !isBusy && !state.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private func send() {
     guard canSend else { return }
-    let question = text
-    text = ""
-    Task { await model.ask(question) }
+    let question = state.draftText
+    let replacing = state.editingMessageID
+    state.draftText = ""
+    state.editingMessageID = nil
+    if let replacing {
+      Task { await model.askEdited(question, replacing: replacing) }
+    } else {
+      Task { await model.ask(question) }
+    }
   }
 }
 

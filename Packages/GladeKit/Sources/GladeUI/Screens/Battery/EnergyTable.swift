@@ -96,9 +96,41 @@ struct EnergyTable: View {
           .strokeBorder(Palette.hairline.opacity(0.6), lineWidth: Metrics.hairline)
       }
     }
-    .toolbar {
-      if isShowing {
-        ToolbarItem(placement: .primaryAction) { actionsMenu }
+    .overlay(alignment: .bottom) {
+      if let use = selection.flatMap({ id in rows.first { $0.id == id } }), canQuit(use) {
+        HStack(spacing: Metrics.m) {
+          Text(use.name)
+            .font(.callout.weight(.medium))
+            .lineLimit(1)
+          Divider().frame(height: 14)
+          Button("Quit") { run(use) { await model.quit(energy: use) } }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(working.contains(use.id))
+          Menu {
+            menu(for: use)
+          } label: {
+            Image(systemName: Symbols.more)
+              .frame(width: 22, height: 20)
+          }
+          .menuStyle(.borderlessButton)
+          .menuIndicator(.hidden)
+          .fixedSize()
+          Button {
+            selection = nil
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+        }
+        .padding(.leading, Metrics.m)
+        .padding(.trailing, Metrics.s)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
+        .padding(Metrics.s)
       }
     }
     .confirmationDialog(
@@ -118,23 +150,6 @@ struct EnergyTable: View {
 
   private func canQuit(_ use: EnergyUse) -> Bool {
     use.isRunning && use.kind == .app && !use.isSystem && !use.isGlade
-  }
-
-  private var actionsMenu: some View {
-    let use = selection.flatMap { id in rows.first { $0.id == id } }
-    let enabled = use.map { canQuit($0) && !working.contains($0.id) } ?? false
-    return Menu {
-      Button("Quit", systemImage: "xmark.octagon") { if let use { run(use) { await model.quit(energy: use) } } }
-        .disabled(!enabled)
-      Button("Force Quit…", systemImage: "xmark.octagon.fill") { forceQuitTarget = use }
-        .disabled(!enabled)
-    } label: {
-      Label("Actions", systemImage: Symbols.more)
-    }
-    .menuIndicator(.hidden)
-    .disabled(use == nil)
-    .help(use.map { canQuit($0) ? "Quit \($0.name)" : "\($0.name) can’t be quit from here" } ?? "Select an app to act on it")
-    .accessibilityLabel(use.map { "Actions for \($0.name)" } ?? "Actions")
   }
 
   @ViewBuilder private func menu(for use: EnergyUse) -> some View {

@@ -283,6 +283,7 @@ public final class AppModel {
         sample.suggestions = SampleData.sampleSuggestions(apps: sample.apps)
         loadSample(sample)
         loadNetworkSample(SampleData.sampleNetwork(.healthy))
+        loadBatterySample(SampleData.sampleBattery(.charging))
         // `-demoSetup YES` shows Setup over the sample data.
         if DemoState.value("demoSetup") != nil { showsSetup = true }
         // `-demoSetup signin` shows it with no AI ready yet, only one to sign in to.
@@ -366,9 +367,8 @@ public final class AppModel {
       while !Task.isCancelled {
         guard let self else { return }
         await self.sample()
-        // Brisk while someone is looking, slow otherwise: the readings only have to
-        // be fresh enough to notice a limit being crossed.
-        try? await Task.sleep(for: .seconds(self.surfaces > 0 ? 2 : 15))
+        // Brisk while someone is looking, quiet in the background so idle CPU stays near zero.
+        try? await Task.sleep(for: .seconds(self.surfaces > 0 ? 2.5 : 30))
       }
     }
     Task {
@@ -389,7 +389,11 @@ public final class AppModel {
   public func surfaceAppeared(detail: Bool = false) {
     surfaces += 1
     if detail { detailWatchers += 1 }
-    Task { await sample() }
+    // Avoid an extra spike when switching rapidly between sections if readings are already fresh.
+    let stale = snapshot.map { Date().timeIntervalSince($0.date) >= 2.0 } ?? true
+    if stale || (detail && apps.isEmpty) {
+      Task { await sample() }
+    }
   }
 
   public func surfaceDisappeared(detail: Bool = false) {
@@ -432,21 +436,31 @@ public final class AppModel {
   }
 
   public func refreshApps() async {
-    // One process listing serves both the apps and the simulators.
-    let reading = await sampler.appsAndSimulators()
-    var listing = reading.apps
-    let devices = reading.simulators
-    if isDemo { listing = Self.demoApps(listing) }
-    let current = ActivityContext.current(apps: listing, power: snapshot?.power)
+    // Run process reading, app grouping, simulator breakdown and advisor rules off the main actor.
+    let sampler = self.sampler
+    let isDemo = self.isDemo
+    let power = snapshot?.power
+    let currentSnapshot = snapshot
+    let currentConfig = config
+    let outcome = await Task.detached(priority: .utility) { () -> (apps: [AppUsage], context: ActivityContext, simulators: [SimulatorUsage], suggestions: [PerformanceSuggestion]?) in
+      let reading = await sampler.appsAndSimulators()
+      let listing = reading.apps
+      let devices = reading.simulators
+      let current = ActivityContext.current(apps: listing, power: power)
+      let advice: [PerformanceSuggestion]? = if let currentSnapshot, !isDemo {
+        PerformanceAdvisor.suggestions(
+          snapshot: currentSnapshot, apps: listing, context: current, simulators: devices, config: currentConfig
+        )
+      } else {
+        nil
+      }
+      return (listing, current, devices, advice)
+    }.value
+    let listing = isDemo ? Self.demoApps(outcome.apps) : outcome.apps
     apps = listing
-    context = current
-    simulators = devices
-    // Sample suggestions stay as they are, so they never name the person’s own apps.
-    if let snapshot, !isDemo {
-      suggestions = PerformanceAdvisor.suggestions(
-        snapshot: snapshot, apps: listing, context: current, simulators: devices, config: config
-      )
-    }
+    context = isDemo ? ActivityContext.current(apps: listing, power: power) : outcome.context
+    simulators = outcome.simulators
+    if let advice = outcome.suggestions { suggestions = advice }
   }
 
   /// Shuts a simulator down, as turning a phone off would: its apps stop, its data stays.
@@ -569,7 +583,7 @@ public final class AppModel {
       Task { await simulateScan(sample, cancel: cancel) }
       return
     }
-    Task {
+    Task { [weak self] in
       let result = await ScanEngine.run(config: config, deep: deep, cancel: cancel) { [weak self] progress in
         Task { @MainActor in
           guard let self, self.isScanning else { return }
@@ -577,14 +591,15 @@ public final class AppModel {
           self.scanActivity = (progress.message, progress.foundBytes)
         }
       }
+      guard let self else { return }
       if !cancel.isCancelled {
         ScanEngine.save(result)
-        scan = result
-        overrides = [:]
-        advice = nil
-        rebuildPlan()
+        self.scan = result
+        self.overrides = [:]
+        self.advice = nil
+        self.rebuildPlan()
       }
-      scanState = .idle
+      self.scanState = .idle
     }
   }
 

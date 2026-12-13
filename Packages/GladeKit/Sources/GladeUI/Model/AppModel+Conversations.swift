@@ -15,7 +15,7 @@ extension AppModel {
   func keepConversation() {
     guard !isDemo, messages.contains(where: { $0.role == .person }) else { return }
     let existing = savedConversations.first { $0.id == conversationID }
-    var saved = SavedConversation(id: conversationID, name: existing?.name, pinned: existing?.pinned ?? false)
+    var saved = SavedConversation(id: conversationID, name: existing?.name, pinned: existing?.pinned ?? false, unread: false)
     saved.turns = messages.map { message in
       SavedConversation.Turn(role: message.role.saved, text: message.text, date: message.date, provider: message.provider, model: message.model)
     }
@@ -26,6 +26,18 @@ extension AppModel {
     sortConversations()
   }
 
+  /// Title for the conversation currently on screen, or `nil` for an empty new chat.
+  public var activeConversationTitle: String? {
+    if let saved = savedConversations.first(where: { $0.id == conversationID }) {
+      return saved.title
+    }
+    guard let first = messages.first(where: { $0.role == .person })?.text else { return nil }
+    let line = first.split(whereSeparator: \.isNewline).first.map(String.init) ?? first
+    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    return trimmed.count > 80 ? String(trimmed.prefix(80)) + "…" : trimmed
+  }
+
   /// Whether another conversation may be opened: not while an answer is on its way,
   /// which would land in the wrong one.
   public var canSwitchConversation: Bool {
@@ -34,15 +46,23 @@ extension AppModel {
   }
 
   public func openConversation(_ id: UUID) {
-    guard canSwitchConversation, id != conversationID,
-          let saved = savedConversations.first(where: { $0.id == id }) ?? ConversationStore.load(id)
-    else { return }
+    guard canSwitchConversation else { return }
+    if id == conversationID {
+      if savedConversations.first(where: { $0.id == id })?.unread == true {
+        setUnread(id, false)
+      }
+      return
+    }
+    guard let saved = savedConversations.first(where: { $0.id == id }) ?? ConversationStore.load(id) else { return }
     conversationID = id
     assistantState = .idle
     messages = saved.turns.map { turn in
       var message = Message(role: turn.role.message, text: turn.text, provider: turn.provider, model: turn.model)
       message.date = turn.date
       return message
+    }
+    if saved.unread {
+      setUnread(id, false)
     }
   }
 
@@ -54,10 +74,22 @@ extension AppModel {
     update(id) { $0.pinned = pinned }
   }
 
+  public func setUnread(_ id: UUID, _ unread: Bool) {
+    update(id) { $0.unread = unread }
+  }
+
   public func deleteConversation(_ id: UUID) {
-    ConversationStore.delete(id)
-    savedConversations.removeAll { $0.id == id }
-    if id == conversationID { clearConversation() }
+    deleteConversations([id])
+  }
+
+  public func deleteConversations(_ ids: [UUID]) {
+    guard !ids.isEmpty else { return }
+    let idSet = Set(ids)
+    for id in idSet {
+      ConversationStore.delete(id)
+    }
+    savedConversations.removeAll { idSet.contains($0.id) }
+    if idSet.contains(conversationID) { clearConversation() }
   }
 
   private func update(_ id: UUID, _ change: (inout SavedConversation) -> Void) {

@@ -2,26 +2,58 @@ import AppKit
 import SwiftUI
 
 extension EnvironmentValues {
-  /// Whether this section is the one on screen. Storage and Performance stay built
-  /// while another section shows, so switching back to them is instant; while hidden
-  /// they leave the toolbar, title and shortcuts to the section that is showing, and
-  /// stop following live readings.
+  /// Whether this section is the one on screen. Visited sections stay built behind
+  /// the active one so switching back is instant; while hidden they freeze their
+  /// layout size and stop following live readings.
   @Entry var isPageShowing = true
 }
 
-/// Keeps a section built but out of sight, hearing and reach while another one shows.
+/// Keeps a section built, frozen at its last shown size, and out of sight, hearing
+/// and reach while another one shows. Freezing the hidden size prevents sidebar
+/// collapse and window resize animations from re-laying out hidden pages.
+///
+/// The page sits in an overlay of a clear, flexible placeholder, so a page never
+/// decides the detail column's size: the column always takes exactly the space the
+/// window gives it. The size frozen is the placeholder's, which respects the
+/// toolbar's safe area; a page's own scroll view reaches under the toolbar, and
+/// freezing that taller size made the whole window's content grow by the toolbar's
+/// height on every switch, sliding the sidebar under the traffic lights.
 struct KeptPage: ViewModifier {
+  /// Holds the latest shown size without triggering SwiftUI state invalidation on every
+  /// animation frame while the sidebar toggles or the window resizes.
+  private final class SizeBox {
+    var size: CGSize?
+  }
+
   var isShowing: Bool
+  @Environment(\.isWindowVisible) private var isWindowVisible
+  @State private var liveSize = SizeBox()
+  @State private var frozenSize: CGSize?
 
   func body(content: Content) -> some View {
-    content
-      .environment(\.isPageShowing, isShowing)
+    Color.clear
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+        if isShowing, size.width > 0, size.height > 0 { liveSize.size = size }
+      }
+      .overlay(alignment: .topLeading) {
+        content
+          .frame(
+            width: isShowing ? nil : frozenSize?.width,
+            height: isShowing ? nil : frozenSize?.height,
+            alignment: .topLeading
+          )
+      }
+      // A section in a window nobody can see stops its live readings too.
+      .environment(\.isPageShowing, isShowing && isWindowVisible)
       .opacity(isShowing ? 1 : 0)
       .allowsHitTesting(isShowing)
       .accessibilityHidden(!isShowing)
       .zIndex(isShowing ? 1 : 0)
       .onChange(of: isShowing) {
-        if !isShowing { Self.releaseFocus() }
+        if !isShowing {
+          frozenSize = liveSize.size
+          Self.releaseFocus()
+        }
       }
   }
 
@@ -30,8 +62,6 @@ struct KeptPage: ViewModifier {
   /// sections still works.
   private static func releaseFocus() {
     guard let window = NSApp.keyWindow, let focused = window.firstResponder as? NSView else { return }
-    // The sidebar is the first pane of the outermost split view; the inspector nests
-    // another split view inside the detail pane.
     var inFirstPane = false
     var view: NSView? = focused
     while let current = view {

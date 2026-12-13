@@ -5,14 +5,26 @@ import SwiftUI
 /// is doing right now.
 struct OverviewScreen: View {
   @Environment(AppModel.self) private var model
-  /// Ticks so "Scanned 9 minutes ago" stays true while the screen is open.
-  @State private var now = Date()
+  @Environment(\.isPageShowing) private var isShowing
+  @Environment(\.pageLayout) private var pageLayout
+  @State private var isWatching = false
 
   var body: some View {
-    ScrollView {
+    let widthClass = pageLayout.widthClass
+    let hasSuggestions = !model.suggestions.isEmpty
+    Page {
       VStack(alignment: .leading, spacing: Metrics.l) {
         FullDiskAccessBanner()
-        StorageSummary()
+        if widthClass == .wide, hasSuggestions {
+          HStack(alignment: .top, spacing: Metrics.l) {
+            StorageSummary()
+              .frame(maxWidth: .infinity)
+            SuggestionList()
+              .frame(width: 400)
+          }
+        } else {
+          StorageSummary()
+        }
         // Each tile opens Performance, sorted by what it shows; the battery opens Battery.
         HStack(alignment: .top, spacing: Metrics.l) {
           TileLink(sort: KeyPathComparator(\UsageRow.memory, order: .reverse)) { memoryTile }
@@ -22,35 +34,27 @@ struct OverviewScreen: View {
             TileLink(sort: KeyPathComparator(\UsageRow.memory, order: .reverse), opens: .battery) { batteryTile }
           }
         }
-        SuggestionList()
-      }
-      // Centred once the window is wider than the page, like Performance and History.
-      .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
-      .padding(Metrics.xl)
-      .frame(maxWidth: .infinity)
-    }
-    .navigationTitle("Overview")
-    .navigationSubtitle(subtitle)
-    .toolbar {
-      ToolbarItem(placement: .primaryAction) {
-        ScanButton()
+        if widthClass != .wide {
+          SuggestionList()
+        }
       }
     }
-    .task {
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(30))
-        now = .now
-      }
+    .onChange(of: isShowing, initial: true) {
+      watch(isShowing)
     }
-    .onAppear { model.surfaceAppeared(detail: true) }
-    .onDisappear { model.surfaceDisappeared(detail: true) }
+    .onDisappear {
+      watch(false)
+    }
   }
 
-  private var subtitle: String {
-    if model.isScanning { return "Scanning…" }
-    guard let scan = model.scan else { return "" }
-    if now.timeIntervalSince(scan.finished) < 60 { return "Scanned just now" }
-    return "Scanned \(scan.finished.formatted(.relative(presentation: .named)))"
+  private func watch(_ on: Bool) {
+    guard on != isWatching else { return }
+    isWatching = on
+    if on {
+      model.surfaceAppeared(detail: true)
+    } else {
+      model.surfaceDisappeared(detail: true)
+    }
   }
 
   private var memoryTile: some View {
@@ -127,6 +131,7 @@ struct OverviewScreen: View {
 private struct TileLink<Tile: View>: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.isQuickOpenOpen) private var isQuickOpenOpen
   var sort: KeyPathComparator<UsageRow>
   var opens: AppModel.Section = .performance
   @ViewBuilder var tile: Tile
@@ -143,14 +148,18 @@ private struct TileLink<Tile: View>: View {
       tile
         .overlay {
           RoundedRectangle(cornerRadius: Metrics.cardRadius)
-            .fill(Color.primary.opacity(isHovering ? 0.04 : 0))
+            .fill(Color.primary.opacity(isHovering && !isQuickOpenOpen ? 0.04 : 0))
             .allowsHitTesting(false)
         }
         .contentShape(.rect(cornerRadius: Metrics.cardRadius))
     }
     .buttonStyle(.plain)
     .onHover { hovering in
+      guard !isQuickOpenOpen else { return }
       withAnimation(reduceMotion ? nil : .snappy(duration: 0.12)) { isHovering = hovering }
+    }
+    .onChange(of: isQuickOpenOpen) { _, open in
+      if open { isHovering = false }
     }
     .accessibilityHint("Opens \(opens.title)")
   }
@@ -160,6 +169,7 @@ private struct TileLink<Tile: View>: View {
 private struct StorageSummary: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accentMark) private var accentMark
+  @Environment(\.isQuickOpenOpen) private var isQuickOpenOpen
   /// The slice or legend entry under the pointer; `-demoHoverSegment <id>` sets one
   /// for screenshots.
   @State private var hovered: String?
@@ -169,7 +179,10 @@ private struct StorageSummary: View {
 
   var body: some View {
     let segments = legendSegments
-    let hover = Binding(get: { pinned ?? hovered }, set: { if pinned == nil { hovered = $0 } })
+    let hover = Binding(
+      get: { isQuickOpenOpen ? nil : (pinned ?? hovered) },
+      set: { if pinned == nil, !isQuickOpenOpen { hovered = $0 } }
+    )
     // The same inner padding as the tiles and suggestions, so the large figures down
     // the page start on one edge.
     Card(padding: Metrics.l) {
@@ -251,6 +264,9 @@ private struct StorageSummary: View {
     }
     .sheet(isPresented: $showsUsage) {
       DiskUsageSheet { showsUsage = false }
+    }
+    .onChange(of: isQuickOpenOpen) { _, open in
+      if open { hovered = nil }
     }
     .task {
       // `-demoUsage YES` opens the sheet, for screenshots.

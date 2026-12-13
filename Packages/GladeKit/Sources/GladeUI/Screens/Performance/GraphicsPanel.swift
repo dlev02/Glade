@@ -7,6 +7,7 @@ struct GraphicsPanel: View {
   /// A reading has arrived, even if the GPU didn’t publish one.
   var measured: Bool
   var history: [SystemSnapshot]
+  var topDriver: (name: String, percent: Double)? = nil
 
   var body: some View {
     let percent = gpu?.utilizationPercent
@@ -20,7 +21,11 @@ struct GraphicsPanel: View {
       summary: percent.map { "\(PerformanceFormat.percent($0)) busy" } ?? "No reading"
     ) {
       PanelFact("Chip", gpu?.name ?? "—")
-      PanelFact("Cores", gpu?.coreCount.map { "\($0)" } ?? "—")
+      if let topDriver {
+        PanelFact("Busiest", "\(topDriver.name) · \(PerformanceFormat.percent(topDriver.percent))")
+      } else {
+        PanelFact("Cores", gpu?.coreCount.map { "\($0)" } ?? "—")
+      }
       PanelFact("Memory in use", gpu?.inUseMemoryBytes.map(Format.bytes) ?? "—")
     }
   }

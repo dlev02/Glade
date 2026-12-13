@@ -308,7 +308,19 @@ private struct ReviewNote: View {
   }
 }
 
+/// Opens the confirmation for a proposal’s ticked items, given its message. Always
+/// equal to itself, like SwiftUI’s own actions: a bare closure in the environment can’t
+/// be compared, so every card reading it was drawn again whenever the Assistant was.
+/// The closure only writes through `@State` storage and the shared model, so an older
+/// copy does the same thing.
+struct ReviewRemovalAction: Equatable {
+  var action: (UUID) -> Void = { _ in }
+
+  func callAsFunction(_ message: UUID) { action(message) }
+
+  static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
-  /// Opens the confirmation for a proposal’s ticked items, given its message.
-  @Entry var reviewRemoval: (UUID) -> Void = { _ in }
+  @Entry var reviewRemoval = ReviewRemovalAction()
 }

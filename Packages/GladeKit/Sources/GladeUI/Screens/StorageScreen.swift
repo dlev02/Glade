@@ -16,13 +16,13 @@ struct StorageScreen: View {
 
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.pageLayout) private var pageLayout
   /// False while another section shows; the screen stays built behind it.
   @Environment(\.isPageShowing) private var isShowing
   /// Kept by the window, so it outlives a visit to another section.
   @Bindable var state: StorageViewState
   @State private var showsCleanSheet = false
   @State private var protectedPath: String?
-  @State private var searchFocus = 0
   /// A finding asked for from elsewhere (the whole-disk sheet), to scroll to.
   @State private var scrollTarget: String?
   /// The list is too narrow for words in the recovery column.
@@ -42,31 +42,6 @@ struct StorageScreen: View {
 
   var body: some View {
     content
-      .toolbar {
-        if isShowing { toolbar }
-      }
-      .background {
-        // The title and ⌘F belong to the section on screen, so they’re left out
-        // while another one shows. ⌘F puts the cursor in the toolbar’s search field.
-        if isShowing {
-          Button("Find") { searchFocus += 1 }
-            .keyboardShortcut("f")
-            .hidden()
-            .navigationTitle("Storage")
-        }
-      }
-      .inspector(isPresented: isShowing ? $state.showsInspector : .constant(false)) {
-        Group {
-          if model.isScanning {
-            // The last scan’s totals would be out of date by the time it finishes.
-            EmptyState("Scanning", symbol: Symbols.scan)
-          } else {
-            FindingInspector(finding: state.highlightedFinding, highlightedFindings: highlightedFindings)
-          }
-        }
-        .inspectorBackground()
-        .inspectorColumnWidth(min: 300, ideal: 320, max: 420)
-      }
       .sheet(isPresented: $showsCleanSheet, onDismiss: model.endCleanFocus) {
         CleanSheet { showsCleanSheet = false }
       }
@@ -124,11 +99,6 @@ struct StorageScreen: View {
     ListInputs(scanID: model.scan?.id, findingCount: model.scan?.findings.count ?? 0, scope: state.scope, query: state.query)
   }
 
-  private var highlightedFindings: [Finding] {
-    guard state.highlighted.count > 1 else { return [] }
-    return state.highlighted.compactMap(state.list.finding)
-  }
-
   // MARK: Content
 
   @ViewBuilder
@@ -138,32 +108,46 @@ struct StorageScreen: View {
     } else if model.scan == nil {
       StorageEmptyState()
     } else {
-      VStack(spacing: 0) {
-        header
-        if Self.drawsOffscreen {
-          findings
-            .safeAreaInset(edge: .bottom) {
-              CleanBar { showsCleanSheet = true }
-            }
-        } else {
-          // The bar sits below the list rather than over it, and the rows fade out
-          // just above it, so nothing shows through or under the glass. The bottom
-          // margin lets the last row scroll clear of the fade.
-          findings
-            .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, Self.fadeHeight, for: .scrollContent)
-            .mask {
-              VStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+      let inlineInspector = pageLayout.showsInlineInspector && (!Self.drawsOffscreen || state.showsInspector)
+      HStack(spacing: 0) {
+        VStack(spacing: 0) {
+          header
+          if Self.drawsOffscreen {
+            findings
+            CleanBar { showsCleanSheet = true }
+          } else {
+            // The bar sits below the list rather than over it, with a lightweight gradient
+            // overlay fading rows softly above the bar (no offscreen mask pass).
+            findings
+              .scrollContentBackground(.hidden)
+              .contentMargins(.bottom, Self.fadeHeight, for: .scrollContent)
+              .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, Palette.card], startPoint: .top, endPoint: .bottom)
                   .frame(height: Self.fadeHeight)
+                  .allowsHitTesting(false)
               }
-            }
-          CleanBar { showsCleanSheet = true }
+            CleanBar { showsCleanSheet = true }
+          }
+        }
+        .background(Palette.card)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if inlineInspector {
+          Divider()
+          FindingInspector(
+            finding: state.highlightedFinding,
+            highlightedFindings: highlightedFindings
+          )
+          .frame(width: 280)
+          .frame(maxHeight: .infinity)
+          .background(.windowBackground)
         }
       }
-      .background(Palette.card)
     }
+  }
+
+  private var highlightedFindings: [Finding] {
+    guard state.highlighted.count > 1 else { return [] }
+    return state.highlighted.compactMap(state.list.finding)
   }
 
   /// How far above the clean bar the rows fade out.
@@ -221,8 +205,8 @@ struct StorageScreen: View {
       .contextMenu(forSelectionType: String.self) { ids in
         menu(for: ids)
       } primaryAction: { _ in
-        // Double-click or Return.
-        state.showsInspector = true
+        // Double-click or Return opens the inspector when the window is too narrow to show it inline.
+        if !pageLayout.showsInlineInspector { state.showsInspector = true }
       }
       .onKeyPress(.space) {
         toggleChecks(state.highlighted)
@@ -283,47 +267,6 @@ struct StorageScreen: View {
         if isExpanded { state.collapsed.remove(category) } else { state.collapsed.insert(category) }
       }
     )
-  }
-
-  // MARK: Toolbar
-
-  /// Title leading, scope in the middle, then Scan and Ask, search, and the
-  /// inspector button at the far trailing edge.
-  @ToolbarContentBuilder
-  private var toolbar: some ToolbarContent {
-    ToolbarItem(placement: .principal) {
-      Picker("Show", selection: $state.scope) {
-        ForEach(StorageScope.allCases) { scope in
-          Text(scope.title).tag(scope)
-        }
-      }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .disabled(model.scan == nil)
-      .accessibilityIdentifier("storage.scope")
-    }
-    // Scan is a utility and Ask is an AI verb: two capsules, not one.
-    ToolbarItem(placement: .primaryAction) { ScanButton() }
-    ToolbarSpacer(.fixed, placement: .primaryAction)
-    ToolbarItem(placement: .primaryAction) { AskButton() }
-    ToolbarSpacer(.fixed, placement: .primaryAction)
-    ToolbarItem(placement: .primaryAction) {
-      ToolbarSearchField(text: $state.query, prompt: "Search", focusRequest: searchFocus)
-    }
-    // After search, so it is always the last item at the trailing edge.
-    ToolbarSpacer(.fixed, placement: .primaryAction)
-    ToolbarItem(placement: .primaryAction) { inspectorButton }
-  }
-
-  /// A plain button rather than a toggle, so it never shows a tinted "on" state.
-  private var inspectorButton: some View {
-    Button("Inspector", systemImage: Symbols.inspector) {
-      withAnimation(reduceMotion ? nil : .default) { state.showsInspector.toggle() }
-    }
-    .keyboardShortcut("i", modifiers: [.command, .option])
-    .help(state.showsInspector ? "Hide the inspector (⌥⌘I)" : "Show the inspector (⌥⌘I)")
-    .accessibilityValue(state.showsInspector ? "Shown" : "Hidden")
-    .accessibilityIdentifier("toolbar.inspector")
   }
 
   // MARK: Actions

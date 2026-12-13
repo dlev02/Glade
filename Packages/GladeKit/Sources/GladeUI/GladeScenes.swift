@@ -34,10 +34,11 @@ public struct GladeScenes: Scene {
         .environment(\.updater, updater)
         .onOpenURL { model.open($0) }
     }
-    .defaultSize(width: 1100, height: 740)
+    .defaultSize(width: 1180, height: 760)
     // `glade://show/<section>` opens this window, even when it’s closed.
     .handlesExternalEvents(matching: ["\(AppModel.Section.linkScheme)://show"])
     .commands {
+      SidebarCommands()
       GladeCommands(model: model, updater: updater)
       // Show and Hide Inspector in the View menu.
       InspectorCommands()
@@ -99,7 +100,28 @@ struct GladeCommands: Commands {
       ))
       .disabled(!LoginItem.isAvailable)
     }
-    CommandGroup(replacing: .newItem) {}
+    CommandGroup(replacing: .newItem) {
+      Button("New Conversation") {
+        NotificationCenter.default.post(name: .gladeNewConversation, object: nil)
+      }
+      .keyboardShortcut("n")
+      .disabled(!model.canSwitchConversation)
+    }
+    CommandGroup(after: .textEditing) {
+      Divider()
+      Button("Quick Open…") {
+        NotificationCenter.default.post(name: .gladeQuickOpen, object: nil)
+      }
+      .keyboardShortcut("k")
+      Button("Find") {
+        NotificationCenter.default.post(name: .gladeFind, object: nil)
+      }
+      .keyboardShortcut("f")
+      Button("Focus Assistant") {
+        NotificationCenter.default.post(name: .gladeFocusComposer, object: nil)
+      }
+      .keyboardShortcut("l")
+    }
     CommandMenu("Scan") {
       Button("Scan Now") { model.startScan() }
         .keyboardShortcut("r")
@@ -112,6 +134,15 @@ struct GladeCommands: Commands {
         .disabled(!model.isScanning)
     }
     CommandGroup(after: .sidebar) {
+      Button("Back") {
+        NotificationCenter.default.post(name: .gladeNavigateBack, object: nil)
+      }
+      .keyboardShortcut("[")
+      Button("Forward") {
+        NotificationCenter.default.post(name: .gladeNavigateForward, object: nil)
+      }
+      .keyboardShortcut("]")
+      Divider()
       ForEach(Array(AppModel.Section.allCases.enumerated()), id: \.element) { index, section in
         Button(section.title) { model.section = section }
           .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
@@ -121,8 +152,6 @@ struct GladeCommands: Commands {
     CommandGroup(replacing: .help) {
       Button("Set Up \(Brand.name)…") { model.showsSetup = true }
       Button("Report a Problem…") {
-        // The report sheet lives in Settings, so open that first and give it a
-        // moment to start listening.
         openSettings()
         Task {
           try? await Task.sleep(for: .milliseconds(400))
@@ -137,4 +166,10 @@ struct GladeCommands: Commands {
 extension Notification.Name {
   /// Posted by the Help menu; the settings window shows the report sheet.
   public static let gladeReportProblem = Notification.Name("gladeReportProblem")
+  static let gladeQuickOpen = Notification.Name("gladeQuickOpen")
+  static let gladeFind = Notification.Name("gladeFind")
+  static let gladeNewConversation = Notification.Name("gladeNewConversation")
+  static let gladeFocusComposer = Notification.Name("gladeFocusComposer")
+  static let gladeNavigateBack = Notification.Name("gladeNavigateBack")
+  static let gladeNavigateForward = Notification.Name("gladeNavigateForward")
 }

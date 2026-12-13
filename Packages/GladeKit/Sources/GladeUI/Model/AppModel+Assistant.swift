@@ -64,4 +64,16 @@ extension AppModel {
     order.insert(id, at: 0)
     config.assistant.order = order
   }
+
+  /// Replaces an earlier question in this conversation and asks the edited version,
+  /// clearing the turns that followed it.
+  public func askEdited(_ question: String, replacing messageID: Message.ID) async {
+    let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard canSwitchConversation, !trimmed.isEmpty else { return }
+    if let index = messages.firstIndex(where: { $0.id == messageID && $0.role == .person }) {
+      messages.removeSubrange(index...)
+      keepConversation()
+    }
+    await ask(trimmed)
+  }
 }

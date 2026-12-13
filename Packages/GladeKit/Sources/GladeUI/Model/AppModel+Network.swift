@@ -56,8 +56,8 @@ extension AppModel {
         let traffic = await TrafficReader.now(seconds: 2, sampler: sampler)
         guard !Task.isCancelled, let self else { return }
         self.network.traffic = traffic
-        // At least two seconds a pass, even when nettop fails at once.
-        try? await Task.sleep(until: started + .seconds(2))
+        // Poll every 4 seconds on Performance to avoid spawning nettop continuously.
+        try? await Task.sleep(until: started + .seconds(4))
       }
     }
   }

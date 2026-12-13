@@ -134,7 +134,7 @@ public struct ChoicePopover<Value: Hashable>: View {
         isPresented = true
       }
     }
-    .onGeometryChange(for: CGRect?.self) { proxy in
+    .onGeometryChange(for: CGRect?.self) { [clears] proxy in
       clears.map { proxy.frame(in: .named($0)) }
     } action: { frame in
       frameInClearedSpace = frame

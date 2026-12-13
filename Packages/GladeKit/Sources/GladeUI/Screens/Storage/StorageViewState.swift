@@ -15,6 +15,7 @@ final class StorageViewState {
   var query = ""
   var highlighted: Set<String>
   var collapsed: Set<StorageCategory> = []
+  var searchFocus = 0
   var showsInspector: Bool {
     didSet { UserDefaults.standard.set(showsInspector, forKey: Self.inspectorKey) }
   }

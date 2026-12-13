@@ -28,6 +28,11 @@ struct CleanBar: View {
       .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: free + trash)
       .layoutPriority(-1)
       Spacer(minLength: 0)
+      if model.activeProvider != nil, model.scan != nil {
+        AskButton()
+          .buttonStyle(.borderless)
+          .font(.callout)
+      }
       // On the button’s line, so its popover opens over the list and covers nothing
       // in the bar.
       LevelMenu(arrowEdge: .top)

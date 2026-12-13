@@ -6,6 +6,7 @@ import SwiftUI
 struct ProcessorPanel: View {
   var cpu: CPUStats?
   var history: [SystemSnapshot]
+  var topDriver: (name: String, sharePercent: Double)? = nil
 
   var body: some View {
     LivePanel(
@@ -20,7 +21,9 @@ struct ProcessorPanel: View {
       CoreStrip(cores: cpu?.perCorePercent ?? [])
       PanelFact("Apps", cpu.map { PerformanceFormat.percent($0.userPercent) } ?? "—")
       PanelFact("macOS", cpu.map { PerformanceFormat.percent($0.systemPercent) } ?? "—")
-      if let performance = cpu?.performanceCores, let efficiency = cpu?.efficiencyCores, performance + efficiency > 0 {
+      if let topDriver {
+        PanelFact("Busiest", "\(topDriver.name) · \(PerformanceFormat.percent(topDriver.sharePercent))")
+      } else if let performance = cpu?.performanceCores, let efficiency = cpu?.efficiencyCores, performance + efficiency > 0 {
         PanelFact("Performance cores", "\(performance)")
         PanelFact("Efficiency cores", "\(efficiency)")
       } else {

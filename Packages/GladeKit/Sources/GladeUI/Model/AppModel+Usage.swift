@@ -24,9 +24,9 @@ extension AppModel {
     usagePartial = []
     usageState = .measuring(done: 0, total: 1)
     let config = config
-    Task {
+    Task { [weak self] in
       let result = await DiskUsageMeter.measure(config: config, cancel: cancel) { [weak self] progress in
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
           guard let self, self.isMeasuringUsage else { return }
           self.usageState = .measuring(done: progress.finished, total: progress.total)
           if let area = progress.area {
@@ -35,12 +35,13 @@ extension AppModel {
           }
         }
       }
+      guard let self else { return }
       if let result {
         DiskUsageMeter.save(result)
-        usage = result
+        self.usage = result
       }
-      usagePartial = []
-      usageState = .idle
+      self.usagePartial = []
+      self.usageState = .idle
     }
   }
 

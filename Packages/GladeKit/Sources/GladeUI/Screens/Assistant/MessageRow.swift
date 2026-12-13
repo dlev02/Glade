@@ -11,12 +11,13 @@ struct MessageRow: View {
   var message: AppModel.Message
   /// This message’s advice still describes the selection, so its card can act on it.
   var isLiveAdvice: Bool
+  var canEdit = true
+  var onEdit: (() -> Void)? = nil
   var showWhatWasSent: () -> Void
   @State private var isHovered = false
   @FocusState private var focusedAction: Action?
 
-  private enum Action { case copy, sent }
-  private static let actionSize: CGFloat = 18
+  private enum Action { case copy, edit, sent }
 
   private var hasButtons: Bool { message.offersCleanedBackup || message.rulesFile != nil }
 
@@ -29,14 +30,61 @@ struct MessageRow: View {
   }
 
   private var person: some View {
-    HStack {
-      Spacer(minLength: Metrics.xxl * 3)
-      Text(verbatim: message.text)
-        .textSelection(.enabled)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.fill.secondary, in: .rect(cornerRadius: 18))
+    VStack(alignment: .trailing, spacing: 5) {
+      HStack {
+        Spacer(minLength: Metrics.xxl * 3)
+        Text(verbatim: message.text)
+          .textSelection(.enabled)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 9)
+          .background(.fill.secondary, in: .rect(cornerRadius: 18))
+          .contextMenu {
+            Button("Copy Message", systemImage: "document.on.document", action: copy)
+            if let onEdit, canEdit {
+              Button("Edit Message", systemImage: "pencil", action: onEdit)
+            }
+          }
+          .accessibilityActions {
+            Button("Copy Message", action: copy)
+            if let onEdit, canEdit {
+              Button("Edit Message", action: onEdit)
+            }
+          }
+      }
+
+      HStack(spacing: Metrics.xs) {
+        Text(timestamp)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .monospacedDigit()
+          .padding(.trailing, 2)
+        MessageCopyButton(tooltip: "Copy message") { message.text }
+          .focused($focusedAction, equals: .copy)
+        if let onEdit {
+          MessageActionButton(
+            title: "Edit message",
+            symbol: "pencil",
+            isDisabled: !canEdit,
+            action: onEdit
+          )
+          .focused($focusedAction, equals: .edit)
+        }
+      }
+      .padding(.trailing, 4)
+      .opacity(isHovered || focusedAction != nil ? 1 : 0)
     }
+    .frame(maxWidth: .infinity, alignment: .trailing)
+    .onHover { hovering in
+      withAnimation(.snappy(duration: 0.14)) { isHovered = hovering }
+    }
+  }
+
+  private var timestamp: String {
+    let calendar = Calendar.current
+    if calendar.isDateInToday(message.date) {
+      return message.date.formatted(date: .omitted, time: .shortened)
+    }
+    return message.date.formatted(.dateTime.weekday(.wide).hour().minute())
   }
 
   private var assistant: some View {
@@ -53,8 +101,7 @@ struct MessageRow: View {
           Button("Copy", systemImage: "document.on.document", action: copy)
           Button("Show What Was Sent", systemImage: Symbols.whatWasSent, action: showWhatWasSent)
         }
-        // The hover buttons are invisible until the pointer is near; VoiceOver gets
-        // the same two as actions on the answer itself.
+        // VoiceOver reaches the same two actions on the answer itself.
         .accessibilityActions {
           Button("Copy", action: copy)
           Button("Show What Was Sent", action: showWhatWasSent)
@@ -132,29 +179,22 @@ struct MessageRow: View {
     }
   }
 
-  /// Shown on hover or when one of them has keyboard focus. VoiceOver reaches them as
-  /// actions on the answer.
+  /// Always gently visible under answers so copy and inspection are never hidden, with
+  /// crisp rounded hover pills and floating labels matching native AI chat controls.
   private var actions: some View {
-    // Each glyph in the same square, the first on the answer’s text edge, so the two
-    // read as one row whatever their symbols' own shapes.
-    HStack(spacing: Metrics.s) {
-      CopyButton { message.text }
-        .frame(width: Self.actionSize, height: Self.actionSize, alignment: .leading)
+    HStack(spacing: Metrics.xs) {
+      MessageCopyButton(tooltip: "Copy message") { message.text }
         .focused($focusedAction, equals: .copy)
-        .help("Copy")
-      Button("Show What Was Sent", systemImage: Symbols.whatWasSent, action: showWhatWasSent)
-        .frame(width: Self.actionSize, height: Self.actionSize, alignment: .leading)
-        .focused($focusedAction, equals: .sent)
-        .help("Show What Was Sent")
+      MessageActionButton(
+        title: "Show what was sent",
+        symbol: Symbols.whatWasSent,
+        action: showWhatWasSent
+      )
+      .focused($focusedAction, equals: .sent)
     }
-    .labelStyle(.iconOnly)
-    .buttonStyle(.borderless)
-    .foregroundStyle(.tertiary)
-    .font(.system(size: 12))
-    .imageScale(.medium)
-    // Close under plain text; clear of a button row above.
-    .padding(.top, hasButtons ? 0 : -Metrics.xs)
-    .opacity(isHovered || focusedAction != nil ? 1 : 0)
+    .padding(.leading, -6)
+    .padding(.top, hasButtons ? 2 : -2)
+    .opacity(isHovered || focusedAction != nil ? 1 : 0.78)
   }
 
   private var problem: some View {
@@ -173,5 +213,101 @@ struct MessageRow: View {
 
   private func copy() {
     Copying.copy(message.text)
+  }
+}
+
+/// A compact icon button under a chat message with a rounded hover pill and a crisp
+/// floating label above it while hovered.
+private struct MessageActionButton: View {
+  var title: String
+  var symbol: String
+  var isDisabled = false
+  var action: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 13, weight: .regular))
+        .foregroundStyle(hovering && !isDisabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+        .frame(width: 26, height: 26)
+        .background(hovering && !isDisabled ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 7))
+        .contentShape(.rect(cornerRadius: 7))
+    }
+    .buttonStyle(.plain)
+    .disabled(isDisabled)
+    .opacity(isDisabled ? 0.4 : 1)
+    .accessibilityLabel(title)
+    .onHover { hovering = $0 }
+    .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: hovering)
+    .overlay(alignment: .top) {
+      if hovering && !isDisabled {
+        MessageActionTooltip(text: title)
+          .offset(y: -32)
+          .transition(.opacity)
+          .allowsHitTesting(false)
+      }
+    }
+    .zIndex(hovering ? 20 : 0)
+  }
+}
+
+/// Copies a message’s text, switching briefly to a tick and updating its hover pill.
+private struct MessageCopyButton: View {
+  var tooltip: String
+  var text: () -> String
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hovering = false
+  @State private var copied = false
+  @State private var reset: Task<Void, Never>?
+
+  var body: some View {
+    Button {
+      Copying.copy(text())
+      copied = true
+      reset?.cancel()
+      reset = Task {
+        try? await Task.sleep(for: .seconds(1.5))
+        if !Task.isCancelled { copied = false }
+      }
+    } label: {
+      Image(systemName: copied ? "checkmark" : "document.on.document")
+        .font(.system(size: 13, weight: copied ? .semibold : .regular))
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+        .foregroundStyle(copied ? AnyShapeStyle(Palette.good) : (hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)))
+        .frame(width: 26, height: 26)
+        .background(hovering ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 7))
+        .contentShape(.rect(cornerRadius: 7))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(copied ? "Copied" : tooltip)
+    .onHover { hovering = $0 }
+    .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: hovering)
+    .overlay(alignment: .top) {
+      if hovering || copied {
+        MessageActionTooltip(text: copied ? "Copied" : tooltip)
+          .offset(y: -32)
+          .transition(.opacity)
+          .allowsHitTesting(false)
+      }
+    }
+    .zIndex(hovering || copied ? 20 : 0)
+  }
+}
+
+private struct MessageActionTooltip: View {
+  var text: String
+
+  var body: some View {
+    Text(text)
+      .font(.caption.weight(.medium))
+      .foregroundStyle(.primary)
+      .fixedSize()
+      .padding(.horizontal, 10)
+      .padding(.vertical, 5)
+      .background(.regularMaterial, in: .capsule)
+      .overlay(.separator.opacity(0.6), in: .capsule.stroke(lineWidth: 0.75))
+      .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
   }
 }

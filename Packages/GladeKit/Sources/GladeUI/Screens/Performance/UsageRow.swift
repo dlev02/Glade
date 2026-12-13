@@ -13,6 +13,8 @@ nonisolated struct UsageRow: Identifiable, Hashable, Sendable {
   let lastUsed: Date
   /// Bytes a second received and sent together, 0 when it isn’t measured.
   let network: Double
+  /// Precomputed plain-English description and leak warning so cell rendering does zero work.
+  let note: ProcessGuide.Note?
 
   init(_ app: AppUsage, logicalCores: Int, traffic: AppTraffic? = nil) {
     self.app = app
@@ -20,6 +22,7 @@ nonisolated struct UsageRow: Identifiable, Hashable, Sendable {
     graphics = app.gpuPercent ?? -1
     lastUsed = app.isFrontmost ? .distantFuture : app.lastActive ?? .distantPast
     network = traffic?.total ?? 0
+    note = ProcessGuide.note(for: app)
   }
 
   var id: String { app.id }
