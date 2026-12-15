@@ -169,6 +169,28 @@ extension DiskFixtureTests.SafetyTests {
     for trashed in locations.values { try? FileManager.default.removeItem(atPath: trashed) }
   }
 
+  @Test func aBatchCannotRemoveTheKeeperThroughAnotherFinding() async throws {
+    let keeper = home + "/Documents/report.txt"
+    var extras = finding("copies", home + "/Downloads/old-installer.dmg", method: .trash)
+    extras.keeps = keeper
+    let paths = [keeper, home + "/Documents", home + "/Library/Caches/link-to-documents/report.txt"]
+    for path in paths {
+      let other = finding("other", path, method: .trash)
+      for ids in [["copies", "other"], ["other", "copies"]] {
+        let receipt = try await Cleaner.clean(
+          ids: ids, from: scan([extras, other]), config: GladeConfig(), options: CleanOptions(dryRun: true),
+          protection: protection, running: RunningApps()
+        )
+        guard case .skipped(let reason) = receipt.entries.first(where: { $0.id == "other" })?.outcome else {
+          Issue.record("A second selection could remove the kept file")
+          continue
+        }
+        #expect(reason.contains("keep"))
+        #expect(receipt.entries.first(where: { $0.id == "copies" })?.outcome == .wouldRemove)
+      }
+    }
+  }
+
   @Test func cleanerKeepsWhatIsInUse() async throws {
     let support = home + "/Library/Application Support"
     for folder in ["LiveApp/Cache", "StaleApp/Cache", "MovedApp/Cache"] {

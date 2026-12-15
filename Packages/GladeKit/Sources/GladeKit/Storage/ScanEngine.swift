@@ -323,13 +323,14 @@ public enum ScanEngine {
       ProjectScanner(),
       EditorExtensionScanner(),
       AgentVersionScanner(),
+      // Give copy sets first choice of personal files, including the one that stays.
+      DuplicateScanner(),
+      SimilarPhotoScanner(),
       DownloadsScanner(),
       AppCopyScanner(),
       AppLeftoverScanner(),
       SystemTempReportScanner(),
       LargeFileScanner(),
-      DuplicateScanner(),
-      SimilarPhotoScanner(),
       InstalledAppScanner(),
     ]
   }
@@ -369,7 +370,8 @@ public enum ScanEngine {
     }
 
     var findings: [Finding] = []
-    var claimed: [String: String] = [:]
+    var claimed = Set<String>()
+    var keeperFolders = Set<String>()
     for batch in collected.sorted(by: { $0.order < $1.order }) {
       for finding in batch.findings where !config.ignoredCategories.contains(finding.category) {
         // Belt and braces: a scanner bug must not surface a protected path.
@@ -381,7 +383,16 @@ public enum ScanEngine {
         // only the app itself has to be unclaimed, and only it is claimed.
         var finding = finding
         var owned = finding.category == .installedApps ? Array(finding.paths.prefix(1)) : finding.paths
-        let taken = owned.filter { claimed[$0] != nil }
+        if let keeper = finding.keeps {
+          guard context.protection.canScan(keeper), !claimed.contains(keeper) else { continue }
+          var covered = false
+          PathContainment.forEachStrictAncestor(of: keeper) {
+            covered = claimed.contains($0)
+            return !covered
+          }
+          if covered { continue }
+        }
+        let taken = owned.filter { claimed.contains($0) || keeperFolders.contains($0) }
         if !taken.isEmpty {
           // A set of photos loses only the copies something earlier already offers.
           guard SimilarPhotoScanner.rules.contains(finding.ruleID),
@@ -389,7 +400,11 @@ public enum ScanEngine {
           finding = trimmed
           owned = finding.paths
         }
-        for path in owned { claimed[path] = finding.id }
+        if let keeper = finding.keeps {
+          claimed.insert(keeper)
+          PathContainment.forEachStrictAncestor(of: keeper) { keeperFolders.insert($0).inserted }
+        }
+        claimed.formUnion(owned)
         findings.append(finding)
       }
     }

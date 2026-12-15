@@ -7,7 +7,7 @@ extension GladeBridge {
   func storageExtras(_ method: String, _ p: Parameters) async throws -> Fields {
     switch method {
     case "copies.choose":
-      let refusal = model.chooseCopies(
+      let refusal = await model.chooseCopies(
         of: try p.id, keep: p.values["keep"] as? String, remove: p.values["remove"] as? [String]
       )
       return ["refusal": refusal]

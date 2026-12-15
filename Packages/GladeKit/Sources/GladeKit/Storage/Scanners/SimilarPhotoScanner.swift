@@ -264,6 +264,7 @@ public struct SimilarPhotoScanner: StorageScanner {
   /// twice. `nil` when that leaves nothing to remove.
   static func without(_ claimed: Set<String>, in finding: Finding) -> Finding? {
     guard !claimed.isEmpty, let copies = finding.duplicateCopies else { return finding }
+    if let keeper = finding.keeps, claimed.contains(keeper) { return nil }
     var next = finding
     let left = copies.filter { !claimed.contains($0.path) }
     next.duplicateCopies = left

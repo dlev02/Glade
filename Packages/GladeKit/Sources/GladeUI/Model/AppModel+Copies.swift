@@ -6,7 +6,7 @@ import GladeKit
 /// held in memory, and `Cleaner` checks it again when the clean runs.
 extension AppModel {
   /// Keeps a different copy, or changes which of the others go. Returns why it can’t.
-  public func chooseCopies(of id: String, keep: String?, remove: [String]?) -> String? {
+  public func chooseCopies(of id: String, keep: String?, remove: [String]?) async -> String? {
     guard !isCleaning else { return "A clean is already running." }
     guard var current = scan, let index = current.findings.firstIndex(where: { $0.id == id }) else {
       return "That item is no longer in the list. Scan again."
@@ -18,6 +18,7 @@ extension AppModel {
     case .success(let finding):
       current.findings[index] = finding
       scan = current
+      if isLive { await PersistenceWriter.shared.saveScan(current) }
       return nil
     }
   }

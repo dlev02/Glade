@@ -31,6 +31,9 @@ public enum CopyChoice {
     var next = finding
     if keepsOne(finding) {
       guard let keeper = keep ?? finding.keeps else { return .failure(Refusal(reason: "One copy has to stay.")) }
+      guard copies.contains(where: { $0.path == keeper }) else {
+        return .failure(Refusal(reason: "That isn’t one of this item’s copies."))
+      }
       if keep != nil {
         guard ownPaths.contains(keeper) else {
           return .failure(Refusal(reason: "That copy belongs to an app, so it can’t be the one you keep."))
@@ -76,11 +79,40 @@ public enum CopyChoice {
       guard copies.contains(where: { !going.contains(Protection.clean($0.path)) }) else {
         return "That would remove every copy."
       }
-      if finding.keeps == nil { return "No copy is marked to keep. Scan again." }
+      guard let keeper = finding.keeps, copies.contains(where: { Protection.clean($0.path) == Protection.clean(keeper) }) else {
+        return "The copy to keep isn’t in this set. Scan again."
+      }
     } else if finding.keeps == nil {
       return "No copy is marked to keep. Scan again."
     }
     return nil
+  }
+
+  /// Also protect the folders that contain a keeper. Disk identities catch aliases
+  /// through linked parents and differences in spelling on case-insensitive volumes.
+  struct KeptPaths {
+    private static func identity(_ path: String) -> FileIdentity? {
+      var info = stat()
+      guard lstat(path, &info) == 0 else { return nil }
+      return FileIdentity(device: info.st_dev, inode: UInt64(info.st_ino))
+    }
+
+    private var paths = Set<String>()
+    private var identities = Set<FileIdentity>()
+
+    init(_ findings: [Finding]) {
+      for path in findings.compactMap(\.keeps) {
+        let clean = Protection.clean(path)
+        paths.insert(clean)
+        PathContainment.forEachStrictAncestor(of: clean) { paths.insert($0).inserted }
+      }
+      identities = Set(paths.compactMap(Self.identity))
+    }
+
+    func contains(_ path: String) -> Bool {
+      guard !paths.isEmpty else { return false }
+      return paths.contains(Protection.clean(path)) || Self.identity(path).map(identities.contains) == true
+    }
   }
 
   /// The same question asked of the disk, right now: the copy that stays must still be
@@ -92,7 +124,10 @@ public enum CopyChoice {
     guard lstat(keeper, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
       return "The copy that was going to stay is gone. Scan again."
     }
-    if let recorded = finding.duplicateCopies?.first(where: { $0.path == keeper }), recorded.length > 0,
+    guard info.st_flags & UInt32(SF_DATALESS) == 0 else {
+      return "The copy to keep isn’t downloaded. Download it and scan again."
+    }
+    if let recorded = finding.duplicateCopies?.first(where: { Protection.clean($0.path) == Protection.clean(keeper) }), recorded.length > 0,
        Int64(info.st_size) != recorded.length {
       return "The copy that was going to stay has changed. Scan again."
     }

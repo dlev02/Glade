@@ -36,7 +36,7 @@ public enum Guide {
     glade usage --json                # the whole disk, folder by folder (MCP: glade_usage); read-only
     glade usage --grew --unused       # folders that grew since an earlier measurement; big folders untouched for a year
     glade photos --json               # the sets a deep scan found, each copy numbered; read-only
-    glade photos keep <id> <number>   # choose which copy of a set stays; removes nothing
+    glade photos keep <id> <number>   # use the full set id or a unique prefix and the copy number; removes nothing
     glade plan --level careful --json # what that level would remove; read-only
     glade clean --level careful       # dry run: shows exactly what would happen
     glade clean --level careful --confirm

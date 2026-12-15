@@ -164,7 +164,7 @@ struct KeepCopy: AsyncParsableCommand {
 
   @OptionGroup var output: OutputOptions
 
-  @Argument(help: "The set’s id, from `photos`.")
+  @Argument(help: "The set’s full id or a unique prefix from `photos`.")
   var id: String
 
   @Argument(help: "The number of the copy to keep.")
@@ -181,14 +181,17 @@ struct KeepCopy: AsyncParsableCommand {
     guard var scan = ScanEngine.loadLast() else {
       throw ValidationError("No scan yet. Run `\(Brand.cli) photos --scan` first.")
     }
-    guard let index = scan.findings.firstIndex(where: { $0.id == id || $0.id.hasPrefix(id) }) else {
+    guard !id.isEmpty else { throw ValidationError("Enter the set’s id from \(Brand.cli) photos.") }
+    let matches = scan.findings.indices.filter { scan.findings[$0].id.hasPrefix(id) }
+    guard let index = matches.first else {
       throw ValidationError("No set with the id \(id) in the last scan. Run `\(Brand.cli) photos` to list them.")
     }
+    guard matches.count == 1 else { throw ValidationError("Several items match. Enter the full set id.") }
     let finding = scan.findings[index]
     guard let copies = finding.duplicateCopies, !copies.isEmpty, CopyChoice.keepsOne(finding) else {
       throw ValidationError("That item isn’t a set where one copy stays.")
     }
-    guard copies.indices.contains(number - 1) else {
+    guard number > 0, number <= copies.count else {
       throw ValidationError("That set has copies numbered 1 to \(copies.count).")
     }
     switch CopyChoice.apply(finding, keep: copies[number - 1].path) {

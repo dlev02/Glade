@@ -60,6 +60,7 @@ public enum Cleaner {
     let unique = ids.filter { seen.insert($0).inserted }
     let byID = Dictionary(scan.findings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let selectedFindings = unique.compactMap { byID[$0] }
+    let kept = CopyChoice.KeptPaths(selectedFindings)
     var ownersByPath: [String: [String]] = [:]
     for finding in selectedFindings {
       for path in finding.paths where !path.isEmpty {
@@ -106,7 +107,10 @@ public enum Cleaner {
       progress(index, unique.count, finding.title)
       let outcome: RemovalOutcome
       var leftInPlace: [String: String] = [:]
-      if case .uninstallApp(let bundleID) = finding.method {
+      if finding.paths.contains(where: kept.contains) {
+        Log.warning(.safety, "Skipped \(finding.ruleID) because it would remove a kept copy")
+        outcome = .skipped(reason: "This would remove a copy you chose to keep.")
+      } else if case .uninstallApp(let bundleID) = finding.method {
         (outcome, leftInPlace) = await uninstall(
           finding, bundleID: bundleID, protection: protection, running: running, dryRun: options.dryRun,
           askFinder: options.askFinder
