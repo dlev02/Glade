@@ -109,7 +109,7 @@ struct GladeCommands: Commands {
       Button("Quick Open…") {
         NotificationCenter.default.post(name: .gladeQuickOpen, object: nil)
       }
-      .keyboardShortcut("k")
+      .keyboardShortcut(model.config.shortcuts.quickOpen.keyboardShortcut ?? KeyboardShortcut("k"))
       Button("Find") {
         NotificationCenter.default.post(name: .gladeFind, object: nil)
       }
@@ -121,10 +121,10 @@ struct GladeCommands: Commands {
     }
     CommandMenu("Scan") {
       Button("Scan Now") { model.startScan() }
-        .keyboardShortcut("r")
+        .keyboardShortcut(model.config.shortcuts.scan.keyboardShortcut ?? KeyboardShortcut("r"))
         .disabled(model.isScanning)
       Button("Scan Including Duplicates") { model.startScan(deep: true) }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .keyboardShortcut(model.config.shortcuts.deepScan.keyboardShortcut ?? KeyboardShortcut("r", modifiers: [.command, .shift]))
         .disabled(model.isScanning)
       Button("Stop Scanning") { model.cancelScan() }
         .keyboardShortcut(".")

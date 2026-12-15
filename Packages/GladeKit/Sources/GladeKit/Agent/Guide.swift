@@ -94,6 +94,22 @@ public enum Guide {
 
     `glade relieve` is the same judgement in one go, with the same cautions as `quit`: show the person the plan (the ticked actions, the memory they hold, any caveat) and get their go-ahead before `--confirm`. It ticks only confident, idle actions with no doubt attached; relaunches, hogs, anything with a caveat ("May be in use by Bitrig") and anything used in the last few minutes start unticked, and during a game or full-screen video nothing from the same maker is ticked. Use `--include`/`--exclude` to follow what the person chose, and `--only` to act on nothing else. Apps are asked to quit and may stay open to ask about unsaved work; that’s reported, never forced.
 
+    ## Upkeep, disk health and connected devices
+
+    ```
+    glade maintenance --json            # the upkeep jobs: what each found, when it last ran; read-only
+    glade maintenance flush-dns         # forget saved website addresses (add --dry-run to only say what it would do)
+    glade maintenance restart-helpers   # dry run: macOS helpers far above their usual size; --confirm restarts them
+    glade maintenance thin-snapshots    # dry run: local snapshots and purgeable space; --confirm asks macOS to thin them
+    glade maintenance empty-trash       # dry run: what’s in the Trash; --confirm empties it for good
+    glade disk-health --json            # the startup disk’s own report: healthy or failing, wear, temperature
+    glade devices --json                # battery of connected mice, keyboards, trackpads and earbuds
+    ```
+
+    `glade maintenance` wraps things `glade diagnose` finds in jobs that can be carried out. None of them needs an administrator and Glade never asks for a password: thinning uses `tmutil thinlocalsnapshots`, which only removes what macOS already counts as purgeable, and Glade never fills the disk to force space free. Emptying the Trash and thinning snapshots can’t be taken back, so say what will go and get a yes before `--confirm`. Spotlight hotspots are only reported: keeping a folder out of Spotlight is the person’s choice in System Settings › Spotlight › Search Privacy.
+
+    A disk that reports `failing` means back up now; say so plainly. `Not reported` is normal for many external disks. `glade devices` lists only what is connected right now and shows a charge only for devices that publish one.
+
     ## Battery and energy
 
     ```

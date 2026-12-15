@@ -99,6 +99,8 @@ Glade lists apps with their helper processes grouped, and what each is doing: in
 
 **Free Up Memory** does it all in one go, the way a clean does for storage: it lists every app it would quit and simulator it would shut down, with what each holds and any doubt, ticks only the ones it's confident nobody is using, and leaves anything you used in the last few minutes, and anything that goes with a game or full-screen video in front, for you to tick. Afterwards it shows what happened to each and memory in use before and after, as measured; an app asking about unsaved work stays open and is reported. The memory pressure alert says how much it would give back, and clicking the alert opens it.
 
+**Maintenance**, beside Live, gathers the upkeep jobs in one place. **Mac Diagnosis** says in plain words what is slowing the Mac down right now. Below it, each job shows what it found, when it last ran and one button: restart macOS helpers that have grown far past their usual size, flush the DNS cache when a site won't load, see which folders Spotlight keeps re-reading, ask macOS to thin local snapshots, and empty the Trash. The last two ask first, because they can't be taken back. None of them needs your password, and Glade never fills the disk to force space free. A **Disk Health** card shows what the startup disk reports about itself: healthy or failing, how much of its life is used, and its temperature. The same word sits beside the disk's name on Overview.
+
 ### Battery
 
 ![The Battery section: the charge over the last day with charging and sleep marked, health, power and temperature, and the apps using the most power](docs/images/battery.png)
@@ -106,6 +108,8 @@ Glade lists apps with their helper processes grouped, and what each is doing: in
 The charge with one sentence saying what it's doing ("Charging to 80%, there in 25 min", "On battery, about 5 hours left"), and a chart of the last day, week or month with time on the charger and asleep marked. Health is the same "Maximum Capacity" System Settings shows. **Using the most power** lists apps by the energy macOS counted against them, now, in the last hour, the last 12 hours or since you unplugged, with notes such as "keeping your Mac awake" or "not used for 2 days", and quits them from the row. **Keeping your Mac awake** names each app, simulator or tool holding off sleep, what it's doing and for how long, crediting sound a simulator plays to that simulator rather than to macOS's audio service. **While it slept** shows each recent sleep with the charge it cost and why the Mac woke by itself.
 
 The charge limit you set in System Settings › Battery shows here too. Glade can't change it: macOS only takes a new limit from System Settings, so **Change…** opens that pane. Glade records the charge every five minutes while it's open, on your Mac only; the energy figures cover the processor and neural engine, not the screen or graphics chip. **Settings > General > Battery detail** switches to Technical for milliamp-hours, watts, volts and cycles, and **Alerts** has six battery alerts: charged past the limit, limit turned off, hot while charging, health below 80%, kept awake on battery and a heavy drain while asleep. On a Mac without a battery the section is **Energy** and shows what applies.
+
+**Connected Devices** lists the charge of a mouse, keyboard, trackpad or earbuds connected to the Mac, with each earbud and the case where they report it. It stays hidden when nothing is connected.
 
 ### Network
 
@@ -149,6 +153,16 @@ Each tool runs in an empty temporary folder with its own tools, plugins, MCP ser
 
 A leaf in the menu bar shows memory pressure at a glance, and can show free space beside it. On battery, the menu bar window adds one line with the time left and the biggest drain; otherwise only an app that has kept the Mac awake for hours earns that line. Overview has a battery tile beside memory, processor and graphics.
 
+The window also shows the startup disk's health beside free space, how fast the network is moving, the battery's health and cycle count, and the charge of connected devices. Three buttons sit under the readings: **Free Up Memory**, **Empty Trash** with its size (it asks first) and **Eject** for an external or removable disk, never the startup disk.
+
+### Quick Open and shortcuts
+
+`⌘K` opens Quick Open: type to find a section, an action, a maintenance job, a running app, something a scan found, a conversation or a past clean. The pills under the search field narrow it to one kind (`Tab` moves between them), and the matching letters are picked out in each result.
+
+**Settings > General > Shortcuts** changes the keys for Quick Open and the two scans, and can set one that opens Glade from any app. That one is off until you choose it (Glade suggests `⌥⌘G`), and it needs no Accessibility permission.
+
+**Settings > Alerts > Scheduled scan** can look for things to clear every week or month while Glade is running, and tells you only when it finds at least the amount you set. A scheduled scan only looks; nothing is removed.
+
 ## Command line and agents
 
 The app's executable is also the `glade` command. **Install** in setup, or in **Settings > Advanced**, links it into `~/.local/bin`. By hand:
@@ -176,6 +190,8 @@ Every command accepts `--json`, and nothing is removed without `--confirm`.
 | `glade undo` | Put back what the last clean moved to the Trash. |
 | `glade status`, `glade apps`, `glade suggest` | Processor, memory, graphics and disk; what each app is doing; what to quit. |
 | `glade diagnose` | One-shot root-cause check: top CPU, GPU and memory drivers (including system processes), leaking helpers, Spotlight indexing hotspots in volatile dev folders, APFS local snapshots, sleep blockers and biggest reclaimable storage categories. Changes nothing. |
+| `glade maintenance` | The upkeep jobs and what each found. `flush-dns` clears saved website addresses; `restart-helpers`, `thin-snapshots` and `empty-trash` are dry runs until you add `--confirm`. |
+| `glade disk-health`, `glade devices` | What the startup disk reports about its own condition; the battery of connected mice, keyboards, trackpads and earbuds. |
 | `glade relieve` | Free Up Memory: what Glade would quit and shut down in one go, and what it ticks. Add `--confirm` to do it; `--include`/`--exclude` change the ticks. |
 | `glade quit "<app>"` | Ask an app to quit. |
 | `glade battery`, `glade battery history` | Charge, health, power, temperature, charge limit and estimates; what was recorded day by day. |

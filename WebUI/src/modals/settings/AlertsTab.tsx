@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { glade, useGlade } from '../../bridge/client'
 import type { ConfigSectionDTO } from '../../bridge/types'
 import { Select } from '../../components/UI'
-import { percent } from '../../utils/format'
+import { ago, percent } from '../../utils/format'
 import { Group, Row, Toggle } from './GeneralTab'
 import { Confirm } from './ProtectionTab'
 
@@ -81,6 +81,9 @@ export default function AlertsTab() {
   function update(automation: Partial<ConfigSectionDTO['automation']>) {
     return glade.call('settings.updateConfig', { patch: { automation } })
   }
+  function care(scheduledCare: Partial<ConfigSectionDTO['automation']['scheduledCare']>) {
+    return glade.call('settings.updateConfig', { patch: { automation: { scheduledCare } } })
+  }
   return (
     <>
       <Group>
@@ -130,6 +133,44 @@ export default function AlertsTab() {
               rebuild themselves are removed.
             </Confirm>
           )}
+        </Group>
+        <Group
+          title="Scheduled scan"
+          detail={
+            automation.scheduledCare.schedule === 'off' ? null : 'A scheduled scan only looks. Nothing is removed.'
+          }
+        >
+          <Row
+            label="Look for things to clear"
+            detail={
+              automation.scheduledCare.schedule !== 'off' && automation.scheduledCare.lastScheduledScan
+                ? 'Last scanned ' + ago(automation.scheduledCare.lastScheduledScan)
+                : null
+            }
+          >
+            <Select
+              label="Scheduled scan"
+              align="right"
+              disabled={!automation.enabled}
+              value={automation.scheduledCare.schedule}
+              options={[
+                { value: 'off', label: 'Never' },
+                { value: 'weekly', label: 'Every week' },
+                { value: 'monthly', label: 'Every month' },
+              ]}
+              onChange={(schedule) => care({ schedule })}
+            />
+          </Row>
+          <Row label="Tell me when it finds at least">
+            <Threshold
+              title="Smallest amount worth a notification"
+              disabled={!automation.enabled || automation.scheduledCare.schedule === 'off'}
+              options={[1, 2, 5, 10, 20, 50]}
+              value={automation.scheduledCare.notifyMinGB}
+              format={(amount) => amount + ' GB'}
+              change={(notifyMinGB) => care({ notifyMinGB })}
+            />
+          </Row>
         </Group>
         <Group title="Performance">
           <Toggle

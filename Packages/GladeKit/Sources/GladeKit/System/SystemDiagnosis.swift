@@ -15,6 +15,14 @@ public struct DiagnosisFinding: Codable, Sendable, Hashable {
   public var title: String
   public var detail: String
   public var nextStep: String
+
+  public init(area: Area, severity: Severity, title: String, detail: String, nextStep: String) {
+    self.area = area
+    self.severity = severity
+    self.title = title
+    self.detail = detail
+    self.nextStep = nextStep
+  }
 }
 
 /// One top resource driver (app, command-line tool or macOS daemon) with plain-English context.

@@ -113,7 +113,7 @@ extension AppModel {
     case .sustainedCPU, .sustainedGPU: Section.performance.link
     case .lowStorage: Section.storage.link
     case .chargedPastLimit, .chargeLimitOff, .batteryHot, .batteryHealth, .awakeOnBattery, .sleepDrain: Section.battery.link
-    case nil: kind == "assistant" ? Section.assistant.link : Section.overview.link
+    case nil: kind == "assistant" ? Section.assistant.link : kind == "scheduledScan" ? Section.storage.link : Section.overview.link
     }
   }
 }

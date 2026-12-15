@@ -52,7 +52,7 @@ nonisolated struct AppStateSnapshot: Encodable, Sendable {
   let scanState, cleanSelection, cleanState: Fields
   let receipts: [Fields]
   let relief: NullableFields
-  let battery, network, security, assistant, config, demo: Fields
+  let battery, network, security, assistant, config, demo, upkeep: Fields
 }
 
 struct SentState: Equatable {
@@ -98,6 +98,7 @@ struct SentState: Equatable {
   var batterySleepsRevision = UUID()
   var batteryHasInitialEnergy = false
   var securityRevision = UUID()
+  var upkeepRevision = UUID()
   var demoKey = ""
 }
 
@@ -120,7 +121,7 @@ extension AppModel {
       battery: batteryFields(includeHistory: true, includeSleeps: true, includeEnergy: true),
       network: networkFields(includeHistory: true, includeLittleSnitch: true),
       security: securityFields,
-      assistant: assistantFields, config: configFields, demo: demoFields(screen: screen))
+      assistant: assistantFields, config: configFields, demo: demoFields(screen: screen), upkeep: upkeepFields)
   }
 
   func webPatch(dark: Bool, screen: String?, sent: inout SentState) -> Fields {
@@ -210,6 +211,10 @@ extension AppModel {
       patch.set("config", configFields)
     }
 
+    if upkeep.revision != sent.upkeepRevision {
+      patch.set("upkeep", upkeepFields)
+    }
+
     let currentDemo = demoKey(screen: screen)
     if currentDemo != sent.demoKey {
       patch.set("demo", demoFields(screen: screen))
@@ -225,7 +230,7 @@ extension AppModel {
          simulators, alerts, scan, scanState, scanActivity, plan, cleanState, cleanFocus,
          usage, systemVolumesBytes,
          receipts, relief, battery, network, security, providers, assistantState, advice, messages,
-         conversationID, savedConversations, config, notesRevision, selectionRevision)
+         conversationID, savedConversations, config, notesRevision, selectionRevision, upkeep)
   }
 
   private func recordSent(dark: Bool, screen: String?, into sent: inout SentState) {
@@ -275,6 +280,7 @@ extension AppModel {
     }
     sent.batteryHasInitialEnergy = sent.batteryHasInitialEnergy || battery.hourEnergy != nil || section == .battery
     sent.securityRevision = security.revision
+    sent.upkeepRevision = upkeep.revision
     sent.demoKey = demoKey(screen: screen)
   }
 
@@ -308,7 +314,8 @@ extension AppModel {
     [DemoState.value("demoSettingsTab") ?? "", DemoState.value("demoHighlight") ?? "",
      DemoState.value("demoUsage") ?? "", DemoState.value("demoClean") ?? "",
      DemoState.value("demoInspector") ?? "", DemoState.value("demoSecurityTab") ?? "",
-     DemoState.value("demoStorageTab") ?? "", screen ?? ""].joined(separator: "|")
+     DemoState.value("demoStorageTab") ?? "", DemoState.value("demoQuickOpen") ?? "",
+     DemoState.value("demoMaintenance") ?? "", screen ?? ""].joined(separator: "|")
   }
 
   private func demoFields(screen: String?) -> Fields {
@@ -330,6 +337,24 @@ extension AppModel {
       "openUsage": DemoState.value("demoUsage") != nil || screen?.hasPrefix("overview-usage") == true,
       "openClean": DemoState.value("demoClean") != nil || screen?.contains("confirm") == true,
       "openInspector": DemoState.value("demoInspector") != nil || screen?.contains("inspector") == true,
+      "openQuickOpen": DemoState.value("demoQuickOpen") != nil || screen?.hasPrefix("quickopen") == true,
+      "quickOpenQuery": DemoState.value("demoQuickOpen").flatMap { $0 == "YES" ? nil : $0 } ?? (screen == "quickopen-search" ? "ma" : nil),
+      "performanceTab": DemoState.value("demoMaintenance") != nil || screen == "performance-maintenance" ? "Maintenance" : nil,
+    ]
+  }
+
+  /// Upkeep jobs, the startup disk’s health and connected devices’ batteries.
+  private var upkeepFields: Fields {
+    [
+      "tasks": upkeep.report?.tasks ?? [],
+      "checked": upkeep.report != nil,
+      "checkedAt": upkeep.report?.date,
+      "checking": upkeep.isChecking,
+      "running": upkeep.running,
+      "result": upkeep.lastResult,
+      "diskHealth": upkeep.diskHealth.map { Fields($0, adding: ["label": $0.label, "isWorn": $0.isWorn]) },
+      "accessories": upkeep.accessories.map { Fields($0, adding: ["isLow": $0.isLow]) },
+      "trashBytes": upkeep.trashBytes,
     ]
   }
 
@@ -722,7 +747,16 @@ extension AppModel {
         matches[rule] = scan.findings.count { AlwaysClear.rule(for: $0, rules: [rule]) != nil }
       }
     }
-    return Fields(config, adding: ["protectedZones": zones, "notes": notes, "alwaysClearMatches": matches])
+    let shortcuts = config.shortcuts
+    let keys: Fields = [
+      "quickOpen": shortcuts.quickOpen.display, "scan": shortcuts.scan.display, "deepScan": shortcuts.deepScan.display,
+      "menuBarGlobal": shortcuts.menuBarGlobal?.display, "suggestedGlobal": ShortcutSettings.suggestedGlobal.display,
+      "conflict": shortcuts.conflict,
+      // macOS can refuse keys another app already holds.
+      "globalRefused": shortcuts.menuBarGlobal != nil && isLive && GlobalHotkey.shared.registered != shortcuts.menuBarGlobal,
+      "isDefault": shortcuts == ShortcutSettings(),
+    ]
+    return Fields(config, adding: ["protectedZones": zones, "notes": notes, "alwaysClearMatches": matches, "shortcutKeys": keys])
   }
 
   func usageFields(apps: InstalledApps) -> Fields {

@@ -6,6 +6,12 @@ import { AppIcon, Segmented, useMenu, type Actions } from '../../components/UI'
 import Suggestions from '../../components/Suggestions'
 import { useMetrics } from '../overview/OverviewScreen'
 import { Chart } from '../../components/Chart'
+import MaintenanceTab from './MaintenanceTab'
+import type { MaintenanceKind } from '../../bridge/types'
+
+const tabs = ['Live', 'Maintenance'] as const
+/// Commands already acted on, so coming back to this section doesn't repeat one.
+const handled = new WeakSet<object>()
 
 function LivePanels() {
   const {
@@ -95,16 +101,33 @@ function LivePanels() {
   )
 }
 export default function PerformanceScreen() {
-  const { state: s, open, command, notify } = useGlade(['apps', 'simulators', 'snapshot'])
+  const { state: s, open, command, notify } = useGlade(['apps', 'simulators', 'snapshot', 'demo'])
+  const [tab, setTab] = useState<(typeof tabs)[number]>(
+    s.demo.performanceTab === 'Maintenance' || (command?.name === 'maintenance' && !handled.has(command))
+      ? 'Maintenance'
+      : 'Live',
+  )
+  const [ask, setAsk] = useState<MaintenanceKind>()
   const [filter, choose] = useState<'Apps' | 'Processes' | 'All'>('Apps'),
     [query, search] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const [sort, order] = useState({ key: 'Memory', dir: -1 })
   const menu = useMenu()
   useEffect(() => {
+    if (command?.name === 'maintenance' && !handled.has(command)) {
+      handled.add(command)
+      setTab('Maintenance')
+      setAsk((command.payload as { confirm?: MaintenanceKind } | undefined)?.confirm)
+    }
     if (command?.name === 'find') {
-      input.current?.focus()
-      input.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTab('Live')
+      const focus = () => {
+        input.current?.focus()
+        input.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+      // The search field isn't there yet when this arrives on the Maintenance tab.
+      if (input.current) focus()
+      else requestAnimationFrame(focus)
       if (typeof command.payload === 'string') {
         choose('All')
         search(command.payload)
@@ -191,11 +214,25 @@ export default function PerformanceScreen() {
                   : s.snapshot.memory.pressureTitle + ' pressure')}
           </span>
         </div>
-        <button className="primary" onClick={() => glade.call('relief.open')}>
-          <Wind />
-          Free Up Memory…
-        </button>
+        <div className="row flex-wrap">
+          <Segmented
+            options={tabs}
+            value={tab}
+            onChange={(next) => {
+              setAsk(undefined)
+              setTab(next)
+            }}
+          />
+          <button className="primary" onClick={() => glade.call('relief.open')}>
+            <Wind />
+            Free Up Memory…
+          </button>
+        </div>
       </div>
+      {tab === 'Maintenance' ? (
+        <MaintenanceTab ask={ask} />
+      ) : (
+        <>
       <LivePanels />
       <Suggestions />
       <section className="card">
@@ -271,6 +308,8 @@ export default function PerformanceScreen() {
           {!rows.length && <div className="empty">No matches</div>}
         </div>
       </section>
+        </>
+      )}
       {menu.popup}
     </div>
   )

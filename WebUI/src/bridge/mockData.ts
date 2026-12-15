@@ -126,6 +126,80 @@ const s: AppStateSnapshot = {
   showsSetup: false,
   showsRelief: false,
   demo: {},
+  upkeep: {
+    checked: true,
+    checkedAt: date(1),
+    checking: false,
+    running: null,
+    result: null,
+    trashBytes: 3.42 * gb,
+    diskHealth: {
+      status: 'verified',
+      model: 'APPLE SSD AP0512Z',
+      interface: 'Apple Fabric',
+      temperatureC: 34,
+      percentUsed: 4,
+      availableSpare: 100,
+      powerOnHours: 1842,
+      summary: 'Healthy · 4% of its life used',
+      label: 'Healthy',
+      isWorn: false,
+    },
+    accessories: [
+      { id: 'sample-airpods', name: 'AirPods Pro', kind: 'airpods', percent: 84, leftPercent: 84, rightPercent: 88, casePercent: 62, isCharging: false, isLow: false },
+      { id: 'sample-mouse', name: 'Magic Mouse', kind: 'mouse', percent: 71, isCharging: false, isLow: false },
+      { id: 'sample-keyboard', name: 'Magic Keyboard', kind: 'keyboard', percent: 100, isCharging: true, isLow: false },
+      { id: 'sample-trackpad', name: 'Magic Trackpad', kind: 'trackpad', percent: 16, isCharging: false, isLow: true },
+    ],
+    tasks: [
+      {
+        id: 'diagnose', title: 'Diagnose This Mac', state: 'attention', badge: '3 to look at',
+        detail: 'A macOS helper is using unusually high memory', confirms: false, action: 'Diagnose', lastRun: date(1),
+        items: [
+          { id: 'finding-0', title: 'A macOS helper is using unusually high memory', detail: 'Wi-Fi (2.1 GB) is far above its usual size.' },
+          { id: 'finding-1', title: 'Spotlight is indexing 61,400 files in folders that change all day', detail: '~/Developer (48,200 files) and ~/.gradle (13,200 files) are re-read every time something in them changes.' },
+          { id: 'finding-2', title: '2 idle simulators holding 3.4 GB', detail: 'Booted simulators hold memory even when unused.' },
+        ],
+      },
+      {
+        id: 'helpers', title: 'Restart Leaking macOS Helpers', state: 'attention', badge: '1 to restart',
+        detail: 'macOS opens each one again by itself, at its usual size.', bytes: 1.7 * gb, measure: '1.7 GB to give back',
+        items: [{ id: 'com.apple.wifi.wifiagent', title: 'Wi-Fi', detail: '2.1 GB, usually under 400 MB', bytes: 2.1 * gb }],
+        action: 'Restart', confirms: false, lastRun: date(9 * 1440), lastResult: 'Restarted Wi-Fi; macOS opens it again.',
+      },
+      {
+        id: 'dns', title: 'Flush DNS Cache', state: 'ready', badge: 'Ready',
+        detail: 'Forgets saved website addresses, which helps when a site won’t load or has moved.',
+        items: [], action: 'Flush', confirms: false, lastRun: date(3 * 1440), lastResult: 'Saved website addresses were cleared.',
+      },
+      {
+        id: 'spotlight', title: 'Spotlight Indexing Hotspots', state: 'attention', badge: '2 folders',
+        detail: 'Search keeps re-reading 61,400 files in folders that change all day. Keeping them out of Spotlight stops that.',
+        measure: '61,400 files', confirms: false, action: 'Open Spotlight Privacy…',
+        items: [
+          { id: '~/Developer', title: 'Developer repositories', detail: '~/Developer · 48,200 files' },
+          { id: '~/.gradle', title: 'Gradle cache', detail: '~/.gradle · 13,200 files' },
+        ],
+      },
+      {
+        id: 'snapshots', title: 'Local Snapshots & Purgeable Space', state: 'ready', badge: '4 snapshots',
+        detail: 'Time Machine keeps recent copies on this disk and gives the space back when it’s needed. Thinning asks for it now.',
+        bytes: 18.6 * gb, measure: '18.6 GB purgeable', action: 'Thin Local Snapshots…', confirms: true,
+        items: [
+          { id: 'tm-1', title: 'Time Machine local snapshot', detail: 'Today, 09:12' },
+          { id: 'tm-2', title: 'Time Machine local snapshot', detail: 'Today, 08:12' },
+          { id: 'tm-3', title: 'Time Machine local snapshot', detail: 'Yesterday, 22:40' },
+          { id: 'os-1', title: 'macOS system snapshot', detail: 'Looked after by macOS' },
+        ],
+      },
+      {
+        id: 'trash', title: 'Empty Trash', state: 'ready', badge: '3.42 GB',
+        detail: 'Things you’ve already thrown away. Emptying it removes them for good.',
+        bytes: 3.42 * gb, items: [], action: 'Empty Trash…', confirms: true,
+        lastRun: date(21 * 1440), lastResult: 'The Trash was emptied: 5.1 GB given back.',
+      },
+    ],
+  },
   appearance: {
     mode: 'system',
     resolvedDark: matchMedia('(prefers-color-scheme: dark)').matches,
@@ -576,6 +650,23 @@ const s: AppStateSnapshot = {
       batteryHealthAlerts: true,
       awakeOnBatteryAlerts: true,
       sleepDrainAlerts: true,
+      scheduledCare: { schedule: 'off', notifyMinGB: 5 },
+    },
+    shortcuts: {
+      quickOpen: { key: 'K', command: true, option: false, control: false, shift: false },
+      scan: { key: 'R', command: true, option: false, control: false, shift: false },
+      deepScan: { key: 'R', command: true, option: false, control: false, shift: true },
+      menuBarGlobal: null,
+    },
+    shortcutKeys: {
+      quickOpen: '⌘K',
+      scan: '⌘R',
+      deepScan: '⇧⌘R',
+      menuBarGlobal: null,
+      suggestedGlobal: '⌥⌘G',
+      conflict: null,
+      globalRefused: false,
+      isDefault: true,
     },
     battery: { detail: 'simple' },
     network: {
@@ -912,11 +1003,35 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
         s.appearance.mode === 'dark' ||
         (s.appearance.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
       break
+    case 'maintenance.refresh':
+      break
+    case 'maintenance.run': {
+      const task = s.upkeep.tasks.find((t) => t.id === p.task)
+      const reply = { succeeded: true, dryRun: true, message: 'Sample data: nothing was changed.' }
+      if (task) s.upkeep.result = { ...reply, task: task.id, date: date() }
+      result = reply
+      break
+    }
     case 'settings.updateConfig':
       for (const [key, value] of Object.entries(p.patch as Record<string, unknown>)) {
         const old = s.config[key as keyof typeof s.config]
-        if (typeof old === 'object' && !Array.isArray(old)) Object.assign(old, value)
+        const care = (value as { scheduledCare?: object } | null)?.scheduledCare
+        if (key === 'automation' && care) {
+          Object.assign(s.config.automation.scheduledCare, care)
+        } else if (typeof old === 'object' && !Array.isArray(old)) Object.assign(old, value)
         else Object.assign(s.config, { [key]: value })
+      }
+      {
+        const show = (k?: { key: string; command: boolean; option: boolean; control: boolean; shift: boolean } | null) =>
+          k ? (k.control ? '⌃' : '') + (k.option ? '⌥' : '') + (k.shift ? '⇧' : '') + (k.command ? '⌘' : '') + k.key : null
+        const keys = s.config.shortcuts
+        Object.assign(s.config.shortcutKeys, {
+          quickOpen: show(keys.quickOpen),
+          scan: show(keys.scan),
+          deepScan: show(keys.deepScan),
+          menuBarGlobal: show(keys.menuBarGlobal),
+          isDefault: show(keys.quickOpen) === '⌘K' && show(keys.scan) === '⌘R' && show(keys.deepScan) === '⇧⌘R' && !keys.menuBarGlobal,
+        })
       }
       s.battery.detailMode = s.config.battery.detail
       s.network.enabled = s.config.network.enabled

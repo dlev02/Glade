@@ -1,11 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Ellipsis, HeartPulse, Thermometer, Zap } from 'lucide-react'
+import {
+  Bluetooth,
+  Ellipsis,
+  Headphones,
+  HeartPulse,
+  Keyboard,
+  Mouse,
+  Thermometer,
+  Touchpad,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
 import { useGlade, glade } from '../../bridge/client'
 import { Chart } from '../../components/Chart'
 import { AppIcon, Segmented, useMenu } from '../../components/UI'
 import Suggestions from '../../components/Suggestions'
 import { number, percent, time } from '../../utils/format'
-import type { EnergyReportDTO } from '../../bridge/types'
+import type { AccessoryBatteryDTO, EnergyReportDTO } from '../../bridge/types'
+
+const deviceIcons: Record<AccessoryBatteryDTO['kind'], LucideIcon> = {
+  airpods: Headphones,
+  headphones: Headphones,
+  mouse: Mouse,
+  trackpad: Touchpad,
+  keyboard: Keyboard,
+  other: Bluetooth,
+}
 
 const dayLabel = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 const batteryTabs = ['Overview', 'Power', 'Awake & Sleep'] as const
@@ -167,6 +187,52 @@ function SleepCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => voi
     </section>
   )
 }
+/// The charge of mice, keyboards and earbuds connected to this Mac. Hidden when
+/// there are none.
+function Devices() {
+  const {
+    state: { upkeep },
+  } = useGlade(['upkeep'])
+  const devices = upkeep.accessories
+  if (!devices.length) return null
+  return (
+    <section className="card">
+      <div className="between">
+        <h2>Connected Devices</h2>
+        <small>{devices.length === 1 ? '1 device' : number(devices.length) + ' devices'}</small>
+      </div>
+      <div className="device-grid">
+        {devices.map((d) => {
+          const Icon = deviceIcons[d.kind] ?? Bluetooth
+          const parts = [
+            d.leftPercent != null && 'Left ' + percent(d.leftPercent),
+            d.rightPercent != null && 'Right ' + percent(d.rightPercent),
+            d.casePercent != null && 'Case ' + percent(d.casePercent),
+          ].filter(Boolean)
+          const colour = d.isLow ? 'var(--warning)' : 'var(--good)'
+          return (
+            <div className="device" key={d.id}>
+              <div className="row">
+                <Icon className="muted" />
+                <b className="grow truncate" title={d.name}>
+                  {d.name}
+                </b>
+                {d.isCharging && <Zap className="good size-3.5!" aria-label="Charging" />}
+                <b className={d.isLow ? 'warn' : undefined}>{percent(d.percent)}</b>
+              </div>
+              <div className="level" style={{ color: colour }}>
+                <i style={{ width: Math.max(3, Math.min(100, d.percent)) + '%' }} />
+              </div>
+              <small className="block truncate">
+                {parts.length ? parts.join(' · ') : d.isCharging ? 'Charging' : d.isLow ? 'Low' : 'Connected'}
+              </small>
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
 export default function BatteryScreen() {
   const {
     state: { battery: b },
@@ -325,6 +391,7 @@ export default function BatteryScreen() {
               </div>
             </>
           )}
+          <Devices />
           <Suggestions battery />
           <Energy limit={5} onShowAll={() => setTab('Power')} />
           <div className="pair">

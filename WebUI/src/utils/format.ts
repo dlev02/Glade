@@ -23,3 +23,15 @@ export function time(date: string | number) {
   const value = new Date(date)
   return Number.isFinite(+value) ? clock.format(value) : 'Invalid Date'
 }
+/// For the end of a sentence: "today, 09:41", "yesterday, 22:10", "3 days ago", then the date.
+export function ago(date?: string | number | null) {
+  if (date == null) return ''
+  const value = new Date(date)
+  if (!Number.isFinite(+value)) return ''
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(new Date()) - day(value)) / 86400000)
+  if (days <= 0) return 'today, ' + clock.format(value)
+  if (days === 1) return 'yesterday, ' + clock.format(value)
+  if (days < 7) return days + ' days ago'
+  return shortDate.format(value)
+}
