@@ -32,7 +32,11 @@ public enum Guide {
 
     ```
     glade scan --json                 # what’s reclaimable, by category; read-only
+    glade scan --deep --json          # also identical files, photos that look alike, bursts and old screenshots; takes minutes
     glade usage --json                # the whole disk, folder by folder (MCP: glade_usage); read-only
+    glade usage --grew --unused       # folders that grew since an earlier measurement; big folders untouched for a year
+    glade photos --json               # the sets a deep scan found, each copy numbered; read-only
+    glade photos keep <id> <number>   # choose which copy of a set stays; removes nothing
     glade plan --level careful --json # what that level would remove; read-only
     glade clean --level careful       # dry run: shows exactly what would happen
     glade clean --level careful --confirm
@@ -45,6 +49,10 @@ public enum Guide {
 
     Good practice: run `plan` first and tell the person the total and the three or four biggest items before using `--confirm`. If they named an amount ("free 30 GB"), pick the lowest level that reaches it. For `personal` findings (old downloads, large files, duplicates), list the best candidates and let them choose; pass the chosen ids to `clean --ids`.
 
+    Sets of copies (`duplicates`, `similarPhotos`, `screenshots`) come only from a deep scan. A set is one finding: `clean --ids <id>` moves its extra copies to the Trash and one copy always stays, whatever you ask for. `glade photos` shows which copy stays and which would go; `glade photos keep` changes that, by the copy’s number, never a path. Never pick these for the person: show them the sets and let them choose. The Photos library is not read from the command line or MCP; scanning it is a button in the window that asks the person for permission.
+
+    `glade usage --grew` needs an earlier measurement to compare with (Glade keeps up to five, an hour or more apart); the first time, it says so. “Unused” means nothing inside changed for a year, which is not proof nobody reads it: say that when you suggest removing such a folder, and remember no command takes a path, so a folder that isn’t a finding can only be removed by the person in the window.
+
     ## Apps
 
     ```
@@ -56,6 +64,13 @@ public enum Guide {
     ```
 
     Apps are never selected for the person, at any level and whatever you suggest: list candidates (big, long unused) and let them choose by name. Uninstalling moves the app and the data it keeps in the home folder to the Trash, never deletes it, so `glade undo` puts everything back; the space is freed when the Trash is emptied. Data another installed app shares stays, and the dry run says why. Some apps (Adobe’s above all) spread parts across the system that only their own uninstaller removes: Glade won’t remove those, and you must use the vendor’s uninstaller (`--open-uninstaller`), then scan again so App Leftovers lists what it left. Apps that belong to the system account (most App Store apps; `needsPassword` in `installed`) need the person’s password: `uninstall --finder --confirm` has Finder move them, and Finder shows its own password prompt, so only use it when the person is at the Mac and asked for it; `undo --finder` puts them back. Glade never asks for the password. Glade itself and macOS’s own apps are never offered. Apps appear in `scan`, `findings` and `plan` as the `installedApps` category, unselected.
+
+    ```
+    glade extensions --json                 # Safari and app extensions, plug-ins, screen savers, editor extensions; read-only
+    glade updates --json                    # apps with a newer version, with the Homebrew command for each; installs nothing
+    ```
+
+    `glade updates` runs the person’s own Homebrew (`brew outdated`), which may contact Homebrew’s servers. Glade never runs an update: tell the person the command and let them run it. Resetting an app (keeping the app, trashing its data) and moving a plug-in to the Trash are done in the window only.
 
     Folders the person picks in Glade’s window can be removed there, but there is no command for it: you can’t name a path for Glade to remove.
 

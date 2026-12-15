@@ -285,8 +285,9 @@ public struct SampleData: Sendable {
     add("CleanShot capture history", .largeFiles, 21.9, daysAgo: 45, .permanent, .personal, nil, path: "Library/Application Support/CleanShot/media", detail: "Screenshots and recordings CleanShot keeps in its history, older than 30 days. Captures you saved or exported elsewhere are separate files and stay.", method: .trash)
     add("Figma.dmg", .downloads, 0.4, daysAgo: 88, .redownload, .caution, .balanced, idle: 14, path: "Downloads/Figma.dmg", detail: "An installer for an app that’s already installed.", method: .trash, evidence: ["Figma is installed (126.2); this installer was last opened 3 months ago."])
     add("Hades II", .games, 9.6, daysAgo: 140, .redownload, .caution, nil, path: "Library/Application Support/Steam/steamapps/common/Hades II", detail: "An installed Steam game. Steam downloads it again from your library; cloud saves depend on the game.", method: .trash)
-    add("holiday-2025.mov – 2 copies", .duplicates, 2.3, daysAgo: 200, .permanent, .personal, nil, path: "Downloads/holiday-2025 copy.mov", detail: "An identical copy of a file kept elsewhere. The other copy stays.", method: .trash)
 
+    findings += sampleCopySets()
+    findings += sampleLeftovers()
     findings += sampleApps()
     findings.sort { $0.bytes > $1.bytes }
     return ScanResult(

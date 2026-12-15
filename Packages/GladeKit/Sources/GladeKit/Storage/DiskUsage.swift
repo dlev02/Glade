@@ -10,13 +10,32 @@ public struct UsageNode: Codable, Sendable, Identifiable, Hashable {
   /// The biggest things inside, largest first. Small ones are left out, so these can
   /// add up to less than `bytes`.
   public var children: [UsageNode]
+  /// When anything inside was last changed. `nil` for places that aren't folders, and
+  /// in measurements saved before this was recorded.
+  public var lastUsed: Date?
+  /// Its size at the earlier measurement this one is compared with, when it was listed then.
+  public var previousBytes: Int64?
+  /// How much it has grown (or shrunk) since then. For a folder the earlier
+  /// measurement didn't list, the least it can have grown.
+  public var deltaBytes: Int64?
 
-  public init(id: String, title: String, path: String? = nil, bytes: Int64, children: [UsageNode] = []) {
+  public init(
+    id: String, title: String, path: String? = nil, bytes: Int64, children: [UsageNode] = [], lastUsed: Date? = nil
+  ) {
     self.id = id
     self.title = title
     self.path = path
     self.bytes = bytes
     self.children = children
+    self.lastUsed = lastUsed
+  }
+
+  /// A year without a change anywhere inside.
+  public static let unusedAfter: TimeInterval = 365 * 86_400
+
+  public func isUnusedOneYear(asOf now: Date = Date()) -> Bool {
+    guard let lastUsed else { return false }
+    return now.timeIntervalSince(lastUsed) >= Self.unusedAfter
   }
 
   /// Space inside that isn't in any of the listed children.
@@ -39,6 +58,13 @@ public struct DiskUsage: Codable, Sendable {
   public var protectedSkipped: Int
   /// How many folders couldn't be opened.
   public var unreadable: Int
+  /// Space macOS will clear by itself when something needs it.
+  public var purgeableBytes: Int64?
+  /// Snapshots macOS keeps of the disk (updates, Time Machine), which hold space no
+  /// folder shows.
+  public var snapshots: [LocalSnapshot]?
+  /// When the measurement the growth figures compare with was made.
+  public var comparedWith: Date?
 
   public init(
     measured: Date, seconds: Double, volume: VolumeInfo, areas: [UsageNode], unmeasuredBytes: Int64,
@@ -54,6 +80,44 @@ public struct DiskUsage: Codable, Sendable {
   }
 
   public var measuredBytes: Int64 { areas.reduce(0) { $0 + $1.bytes } }
+
+  /// Folders that grew by this much or more count as having grown.
+  public static let minimumGrowth: Int64 = 25_000_000
+  /// Folders smaller than this aren't worth listing as unused.
+  public static let minimumUnused: Int64 = 100_000_000
+
+  /// The folders that grew most since the earlier measurement, biggest growth first.
+  /// A folder whose growth is nearly all inside one listed folder is left out, so the
+  /// list names where the space went rather than every folder above it.
+  public func growingFolders(minimum: Int64 = DiskUsage.minimumGrowth, limit: Int = 40) -> [UsageNode] {
+    var found: [UsageNode] = []
+    func visit(_ node: UsageNode) {
+      for child in node.children { visit(child) }
+      guard node.path != nil, let delta = node.deltaBytes, delta >= minimum else { return }
+      let biggest = node.children.compactMap(\.deltaBytes).max() ?? 0
+      if Double(biggest) >= Double(delta) * 0.7 { return }
+      found.append(node)
+    }
+    areas.forEach(visit)
+    return Array(found.sorted { ($0.deltaBytes ?? 0) > ($1.deltaBytes ?? 0) }.prefix(limit))
+  }
+
+  /// Folders of some size where nothing has changed for a year, biggest first. A
+  /// folder inside one already listed isn't listed again.
+  public func unusedFolders(
+    asOf now: Date = Date(), minimum: Int64 = DiskUsage.minimumUnused, limit: Int = 40
+  ) -> [UsageNode] {
+    var found: [UsageNode] = []
+    func visit(_ node: UsageNode) {
+      if node.path != nil, node.bytes >= minimum, node.isUnusedOneYear(asOf: now) {
+        found.append(node)
+        return
+      }
+      node.children.forEach(visit)
+    }
+    areas.forEach(visit)
+    return Array(found.sorted { $0.bytes > $1.bytes }.prefix(limit))
+  }
 
   /// For each folder that holds something the scan found, how much of it the scan
   /// lists, with nested findings counted once. Keyed by path.
@@ -101,6 +165,7 @@ public enum DiskUsageMeter {
     config: GladeConfig = ConfigStore.load(),
     home: String = NSHomeDirectory(),
     cancel: CancelFlag = CancelFlag(),
+    recordHistory: Bool = true,
     progress: @escaping @Sendable (UsageProgress) -> Void = { _ in }
   ) async -> DiskUsage? {
     let started = Date()
@@ -110,6 +175,7 @@ public enum DiskUsageMeter {
     Log.info(.scan, "Disk usage started: \(roots.count) areas")
 
     async let sysVols = systemVolumes(home: home)
+    async let localSnapshots = SnapshotReader.current()
 
     let concurrency = min(12, max(6, ProcessInfo.processInfo.activeProcessorCount))
     let limiter = Limiter(concurrency)
@@ -166,10 +232,16 @@ public enum DiskUsageMeter {
 
     let volume = VolumeInfo.current(path: home)
     let measured = areas.reduce(0) { $0 + $1.bytes }
-    let usage = DiskUsage(
+    var usage = DiskUsage(
       measured: Date(), seconds: Date().timeIntervalSince(started), volume: volume, areas: areas,
       unmeasuredBytes: max(0, volume.usedBytes - measured), protectedSkipped: skipped, unreadable: unreadable
     )
+    usage.purgeableBytes = volume.purgeableBytes
+    usage.snapshots = await localSnapshots
+    if recordHistory {
+      DiskUsageHistory.annotate(&usage)
+      DiskUsageHistory.record(usage)
+    }
     Log.info(.scan, "Disk usage finished: \(areas.count) areas, \(Format.bytes(measured)) measured, \(Format.bytes(usage.unmeasuredBytes)) not, \(skipped) protected and \(unreadable) unreadable places left out, \(String(format: "%.1f", usage.seconds))s")
     progress(UsageProgress(finished: roots.count + 1, total: roots.count + 1, area: nil))
     return usage
@@ -261,6 +333,8 @@ public enum DiskUsageMeter {
     var name: String
     var path: String
     var own: Int64 = 0
+    /// The latest change to anything counted here, in seconds since 1970.
+    var newest: Int = 0
     var children: [Node] = []
 
     init(name: String, path: String) {
@@ -298,6 +372,7 @@ public enum DiskUsageMeter {
     guard rootStat.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
     let rootDev = rootStat.st_dev
     var ownBytes: Int64 = Int64(rootStat.st_blocks) * 512
+    var newest = rootStat.st_mtimespec.tv_sec
     guard let entries = try? FileManager.default.contentsOfDirectory(atPath: root.path) else {
       return Walked(
         node: UsageNode(id: root.path, title: root.title, path: root.path, bytes: ownBytes, children: []),
@@ -327,6 +402,7 @@ public enum DiskUsageMeter {
           continue
         }
         ownBytes += Int64(info.st_blocks) * 512
+        newest = max(newest, info.st_mtimespec.tv_sec)
       }
     }
     var childNodes: [UsageNode] = []
@@ -351,6 +427,7 @@ public enum DiskUsageMeter {
         guard let walked else { continue }
         skipped += walked.skipped
         unreadable += walked.unreadable
+        if let changed = walked.node.lastUsed { newest = max(newest, Int(changed.timeIntervalSince1970)) }
         if walked.node.bytes > 0 { childNodes.append(walked.node) }
       }
     }
@@ -359,7 +436,10 @@ public enum DiskUsageMeter {
     let listed = childNodes.filter { $0.bytes >= minimumChildBytes }
       .sorted { $0.bytes > $1.bytes }
       .prefix(maximumChildren)
-    let node = UsageNode(id: root.path, title: root.title, path: root.path, bytes: total, children: Array(listed))
+    let node = UsageNode(
+      id: root.path, title: root.title, path: root.path, bytes: total, children: Array(listed),
+      lastUsed: newest > 0 ? Date(timeIntervalSince1970: TimeInterval(newest)) : nil
+    )
     return Walked(node: node, skipped: skipped, unreadable: unreadable)
   }
 
@@ -374,6 +454,7 @@ public enum DiskUsageMeter {
     let rootDev = rootStat.st_dev
     let top = Node(name: (root.path as NSString).lastPathComponent, path: root.path)
     top.own = Int64(rootStat.st_blocks) * 512
+    top.newest = rootStat.st_mtimespec.tv_sec
 
     var skipped = 0, unreadable = 0, counter = 0
     var links = Set<FileIdentity>()
@@ -389,6 +470,7 @@ public enum DiskUsageMeter {
       attrgroup_t(ATTR_CMN_NAME) |
       attrgroup_t(ATTR_CMN_DEVID) |
       attrgroup_t(ATTR_CMN_OBJTYPE) |
+      attrgroup_t(ATTR_CMN_MODTIME) |
       attrgroup_t(ATTR_CMN_FLAGS) |
       attrgroup_t(ATTR_CMN_FILEID)
     attrs.fileattr =
@@ -442,6 +524,7 @@ public enum DiskUsageMeter {
           var nameCString: UnsafePointer<CChar>?
           var dev: dev_t = rootDev
           var objType: UInt32 = 0
+          var modSec: Int = 0
           var flags: UInt32 = 0
           var fileID: UInt64 = 0
           var linkCount: UInt32 = 1
@@ -459,6 +542,10 @@ public enum DiskUsageMeter {
           if returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE) != 0 {
             objType = cursor.loadUnaligned(as: fsobj_type_t.self)
             cursor += MemoryLayout<fsobj_type_t>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME) != 0 {
+            modSec = cursor.loadUnaligned(as: timespec.self).tv_sec
+            cursor += MemoryLayout<timespec>.size
           }
           if returned.commonattr & attrgroup_t(ATTR_CMN_FLAGS) != 0 {
             flags = cursor.loadUnaligned(as: UInt32.self)
@@ -507,6 +594,7 @@ public enum DiskUsageMeter {
             } else {
               childOwner = frame.owner
             }
+            if modSec > childOwner.newest { childOwner.newest = modSec }
             work.append(Frame(path: childPath, level: childLevel, owner: childOwner, isClear: childClear))
           } else {
             if linkCount > 1, !links.insert(FileIdentity(device: dev, inode: fileID)).inserted {
@@ -517,6 +605,7 @@ public enum DiskUsageMeter {
               continue
             }
             frame.owner.own += allocSize
+            if modSec > frame.owner.newest { frame.owner.newest = modSec }
           }
         }
       }
@@ -531,7 +620,11 @@ public enum DiskUsageMeter {
     let children = node.children.map(usageNode)
     let total = node.own + children.reduce(0) { $0 + $1.bytes }
     let listed = children.filter { $0.bytes >= minimumChildBytes }.sorted { $0.bytes > $1.bytes }.prefix(maximumChildren)
-    return UsageNode(id: node.path, title: displayName(node), path: node.path, bytes: total, children: Array(listed))
+    let newest = children.reduce(node.newest) { max($0, Int($1.lastUsed?.timeIntervalSince1970 ?? 0)) }
+    return UsageNode(
+      id: node.path, title: displayName(node), path: node.path, bytes: total, children: Array(listed),
+      lastUsed: newest > 0 ? Date(timeIntervalSince1970: TimeInterval(newest)) : nil
+    )
   }
 
   /// A folder's name as a person knows it: an app's name for its container, and

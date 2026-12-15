@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### See where the space went
+
+- **Storage Map.** A new tab in Storage draws the whole disk to scale: every folder is a tile as big as the space it takes. Click to go inside, and use the path above to come back out.
+- **What Grew.** Glade now remembers earlier measurements, so it can show which folders got bigger since, and by how much.
+- **Unused 1 yr+.** Big folders where nothing has changed for a year, biggest first.
+- **System Data, explained.** How much space macOS can free by itself, and the local snapshots it is keeping.
+- **Protect This Folder** is now in the right-click menu of every folder in Storage Map and Disk Usage, beside Move to Trash, Uninstall, Show in Finder and Copy Path.
+
+### Duplicates and photos that look alike
+
+- **Choose which copy stays.** Duplicate files are shown side by side with where each one is, its size and date. Glade marks the one it would keep; **Keep This** swaps it. One copy of every set always stays.
+- **Similar Photos, Bursts and Old Screenshots.** A Deep Scan now finds pictures that look almost the same, runs of shots taken seconds apart, and screenshots older than 90 days, with thumbnails so you can compare them. Nothing is ticked for you, and what you remove goes to the Trash.
+- **Smaller duplicate pictures count.** Identical pictures of 100 KB or more are now found; other files still need to be 1 MB or more.
+- **Scan Photos Library (optional).** Press it and allow access, and Glade compares the photos in your Photos library on this Mac. Deleting is done by Photos, which asks you first and keeps them in Recently Deleted for 30 days.
+
+### Apps & Extensions
+
+- **Reset App.** Move an app's settings, caches and data to the Trash and keep the app, for when one misbehaves. Put Back undoes it.
+- **Updates.** See which apps have a newer version. For apps installed with Homebrew, copy the command to update; Glade never installs anything itself.
+- **Leftovers** from apps you removed, in one list.
+- **Extensions.** Safari and app extensions, Quick Look, Spotlight and audio plug-ins, preference panes, screen savers and editor extensions, with whether each is switched on. Plug-ins in your own Library can go to the Trash from here.
+
+### Command line
+
+- `glade usage --grew` and `--unused`, `glade photos` (with `glade photos keep` to choose the copy that stays), `glade extensions` and `glade updates`. The MCP scan takes `deep`.
+
 ## 0.7.0 — 2026-12-15
 
 ### A redesigned, faster window

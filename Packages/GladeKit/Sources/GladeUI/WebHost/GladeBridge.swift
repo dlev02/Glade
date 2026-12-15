@@ -72,7 +72,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
       configuration.userContentController.addUserScript(clock)
     }
     configuration.websiteDataStore = .nonPersistent()
-    configuration.setURLSchemeHandler(AssetSchemeHandler(), forURLScheme: AssetSchemeHandler.scheme)
+    configuration.setURLSchemeHandler(AssetSchemeHandler(model: model), forURLScheme: AssetSchemeHandler.scheme)
     configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "glade")
     let view = GladeWebView(frame: frame, configuration: configuration)
     webView = view

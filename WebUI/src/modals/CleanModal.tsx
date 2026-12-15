@@ -133,8 +133,10 @@ export default function CleanModal() {
   }
 
   const action = immediateBytes ? 'Free Up ' + bytes(immediateBytes) : 'Move to Trash'
+  // Resetting an app moves its data, never the app, so it isn’t an uninstall.
+  const reset = ready && items.length === 1 && items[0].ruleID === 'apps.reset'
   const titles = {
-    idle: ready && items.every(item => item.isApp)
+    idle: reset ? items[0].title + '?' : ready && items.every(item => item.isApp)
       ? items.length === 1 ? 'Uninstall ' + items[0].title + '?' : 'Uninstall ' + number(items.length) + ' apps?'
       : 'Review Clean',
     cleaning: 'Freeing up space…',

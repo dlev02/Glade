@@ -4,10 +4,16 @@ import { Modal, ProgressBar, useMenu } from '../../components/UI'
 import { glade, useGlade } from '../../bridge/client'
 import type { UsageNodeDTO, UsageSnapshotDTO } from '../../bridge/types'
 import { bytes } from '../../utils/format'
+import { useFolderActions } from '../storage/storageExtras'
 export default function DiskUsageModal() {
-  const { close, open, navigate } = useGlade([])
+  const { close } = useGlade([])
   const [data, set] = useState<UsageSnapshotDTO>()
   const [error, fail] = useState('')
+  const [note, say] = useState('')
+  const folder = useFolderActions('sheet', (message, problem) => {
+    fail(problem ? message : '')
+    say(problem ? '' : message)
+  })
   const [expanded, toggle] = useState(() => new Set<string>())
   const menu = useMenu()
   const measuring = data?.state.status === 'measuring'
@@ -30,47 +36,16 @@ export default function DiskUsageModal() {
   }, [measuring ? data : undefined])
   function row(n: UsageNodeDTO, depth = 0, total = data?.volume?.usedBytes || 1): React.ReactNode {
     const a = data?.actionsByNodeId[n.id],
-      expandedNow = expanded.has(n.id),
-      path = n.path
-    const trash =
-      path && a?.removalAllowed
-        ? async () => {
-            const result = await glade.call('usage.pickForRemoval', { path, bytes: n.bytes })
-            if (result.refusal) fail(result.refusal)
-            else open('clean', { sinceISO: new Date().toISOString() })
-          }
-        : undefined
-    const app = a?.appFindingId
-    const uninstall =
-      app && !a?.appBlockerDetail && !a?.appHasOwnUninstaller
-        ? async () => {
-            await glade.call('storage.focusClean', { ids: [app] })
-            open('clean', { sinceISO: new Date().toISOString() })
-          }
-        : undefined
-    const finding = a?.listedFindingId || app
-    const actions = () => ({
-      'Move to Trash…': !app && trash,
-      'Uninstall…': uninstall,
-      'Open Uninstaller':
-        app && a?.appCanOpenUninstaller && (() => glade.call('storage.openUninstaller', { id: app })),
-      'Show in Storage':
-        finding &&
-        (() => {
-          close()
-          navigate('storage')
-          window.__gladeDispatch?.({ type: 'command', name: 'revealFinding', payload: { id: finding } })
-        }),
-      'Show in Finder': path && (() => glade.call('system.showInFinder', { paths: [path] })),
-      'Copy Path': path && (() => glade.call('system.copyText', { text: path })),
-    })
+      expandedNow = expanded.has(n.id)
+    const { items, remove, finding } = folder(n, a)
+    const actions = () => items
     return (
       <div key={n.id}>
         <div
           tabIndex={0}
           title={a?.removalRefusal ?? a?.appBlockerDetail}
           onKeyDown={(e) => {
-            if (['Backspace', 'Delete'].includes(e.key)) (app ? uninstall : trash)?.()
+            if (['Backspace', 'Delete'].includes(e.key)) void remove?.()
           }}
           className="row hoverable border-b border-[var(--border-subtle)] py-2"
           style={{ paddingLeft: depth * 15 }}
@@ -143,6 +118,7 @@ export default function DiskUsageModal() {
       }
     >
       {error && <p className="danger mb-2">{error}</p>}
+      {note && <p className="good mb-2">{note}</p>}
       {measuring && (
         <ProgressBar
           className="mb-3"

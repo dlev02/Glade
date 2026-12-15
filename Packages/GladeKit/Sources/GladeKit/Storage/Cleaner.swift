@@ -18,9 +18,11 @@ public struct CleanOptions: Sendable {
 public enum CleanError: Error, LocalizedError {
   case noScan
   case staleScan(hours: Int)
+  case nothingToReset
 
   public var errorDescription: String? {
     switch self {
+    case .nothingToReset: "That app keeps nothing in your home folder that Glade can reset."
     case .noScan: "There’s no scan to clean from. Run a scan first."
     case .staleScan(let hours): "The last scan is \(hours) hours old. Scan again so nothing has changed underneath."
     }
@@ -109,6 +111,10 @@ public enum Cleaner {
           finding, bundleID: bundleID, protection: protection, running: running, dryRun: options.dryRun,
           askFinder: options.askFinder
         )
+      } else if case .resetApp(let bundleID) = finding.method {
+        (outcome, leftInPlace) = reset(
+          finding, bundleID: bundleID, protection: protection, running: running, dryRun: options.dryRun
+        )
       } else {
         outcome = await remove(finding, protection: protection, running: running, config: config, dryRun: options.dryRun)
       }
@@ -164,11 +170,17 @@ public enum Cleaner {
       return await simulator(["runtime", "delete", identifier], udid: identifier, dryRun: dryRun)
     case .gitWorktree(let repository):
       return await worktree(finding, repository: repository, protection: protection, dryRun: dryRun)
-    case .uninstallApp:
-      // Handled by `uninstall`, which also reports what it left in place.
-      return .skipped(reason: "Not an app this can uninstall.")
+    case .uninstallApp, .resetApp:
+      // Handled by `uninstall` and `reset`, which also report what they left in place.
+      return .skipped(reason: "Not an app this can remove.")
     case .delete, .trash:
       break
+    }
+
+    // A set of copies never loses every copy: the one that stays must be there now.
+    if let refusal = CopyChoice.refusalOnDisk(for: finding) {
+      Log.error(.safety, "Refused to remove copies for \(finding.ruleID): \(refusal)")
+      return .skipped(reason: refusal)
     }
 
     // Collect what will actually be removed, and check every piece.

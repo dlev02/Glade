@@ -8,8 +8,18 @@ public struct DuplicateScanner: StorageScanner {
   public let id = "duplicates"
   public let title = "Duplicate files"
   public let isDeep = true
+  public static let ruleID = "duplicates.set"
 
   static let minimumLength: Int64 = 1_000_000
+  /// Pictures count from a smaller size: a photo sent through a messaging app is often
+  /// well under 1 MB, and two identical ones are still two copies of a photo.
+  static let minimumPictureLength: Int64 = 100_000
+
+  static func isLargeEnough(_ entry: WalkEntry) -> Bool {
+    if entry.length >= minimumLength { return true }
+    guard entry.length >= minimumPictureLength else { return false }
+    return SimilarPhotoScanner.extensions.contains((entry.name as NSString).pathExtension.lowercased())
+  }
 
   public init() {}
 
@@ -38,11 +48,12 @@ public struct DuplicateScanner: StorageScanner {
     let sets = await context.background { Self.identicalSets(files, cancel: context.cancel) }
     guard !context.cancel.isCancelled else { return [] }
     let findings = sets.compactMap { make($0, context) }.sorted { $0.bytes > $1.bytes }
-    Log.info(.scan, "Duplicates: \(files.count) files of 1 MB or more, \(findings.count) duplicate sets in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+    Log.info(.scan, "Duplicates: \(files.count) files of 1 MB or more or pictures of 100 KB or more, \(findings.count) duplicate sets in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
     return findings
   }
 
-  /// Every regular file of at least 1 MB, one path per file on disk.
+  /// Every regular file of at least 1 MB, and every picture of at least 100 KB, one
+  /// path per file on disk.
   static func collect(_ roots: [String], _ context: ScanContext) -> [File] {
     let rules = PersonalWalk(home: context.home, protection: context.protection)
     var files: [File] = []
@@ -52,7 +63,7 @@ public struct DuplicateScanner: StorageScanner {
       counter += 1
       if counter & 0xFFF == 0, context.cancel.isCancelled { return .stop }
       if entry.isDirectory { return rules.shouldPrune(entry) ? .skip : .proceed }
-      guard !entry.isSymlink, entry.length >= minimumLength, rules.allowsFile(entry) else { return .proceed }
+      guard !entry.isSymlink, isLargeEnough(entry), rules.allowsFile(entry) else { return .proceed }
       // Hard links are one file under two names, not two files.
       let identity = FileIdentity(device: entry.device, inode: entry.inode)
       guard seen.insert(identity).inserted else { return .proceed }
@@ -151,17 +162,31 @@ public struct DuplicateScanner: StorageScanner {
     evidence += managed.filter { $0.path != keeper.path }.map { "Also kept by an app: \(context.tilde($0.path))" }
     evidence.append("Contents are byte-identical (SHA-256 match), \(Format.bytes(keeper.length)) each.")
     evidence.append("If one is a Finder duplicate of the other, removing it may free less than shown.")
+    // Only a set where the fix lies in another app is held back. With two or more
+    // copies of your own, the extras can go and the app keeps its copy as before.
     var blockers: [Blocker] = []
-    if let app = ordered.lazy.compactMap({ Self.managingApp($0.path, home: context.home) }).first {
+    if yours.count < 2, let app = managed.lazy.compactMap({ Self.managingApp($0.path, home: context.home) }).first {
       blockers.append(Blocker(.reportOnly, "One copy is managed by \(app); clear it from that app’s history."))
     }
-    return Finding(
-      id: Finding.makeID(rule: "duplicates.set", path: keeper.path),
-      ruleID: "duplicates.set", category: .duplicates, title: "\(name) – \(set.count) copies",
-      detail: "Identical copies of the same file. Removing the extra \(removable.count == 1 ? "copy" : "copies") keeps \(context.tilde(keeper.path)); what’s removed can’t be brought back once the Trash is emptied.",
+    var finding = Finding(
+      id: Finding.makeID(rule: Self.ruleID, path: keeper.path),
+      ruleID: Self.ruleID, category: .duplicates, title: "\(name) – \(set.count) copies",
+      detail: Self.detail(keeper: context.tilde(keeper.path), removing: removable.count),
       paths: removable.map(\.path), bytes: removable.reduce(0) { $0 + $1.allocated }, fileCount: removable.count,
       lastUsed: set.map(\.modified).max(), recovery: .permanent, risk: .personal, blockers: blockers,
       method: .trash, evidence: evidence, keeps: keeper.path, autoLevel: nil, idleDaysRequired: 0
     )
+    finding.duplicateCopies = ordered.map { file in
+      DuplicateCopy(
+        path: file.path, bytes: file.allocated, length: file.length, modified: file.modified, created: file.created,
+        isDefaultKeeper: file.path == keeper.path,
+        managedBy: file.path.hasPrefix(library) ? Self.managingApp(file.path, home: context.home) ?? "an app" : nil
+      )
+    }
+    return finding
+  }
+
+  static func detail(keeper: String, removing count: Int) -> String {
+    "Identical copies of the same file. Removing the extra \(count == 1 ? "copy" : "copies") keeps \(keeper); what’s removed can’t be brought back once the Trash is emptied."
   }
 }

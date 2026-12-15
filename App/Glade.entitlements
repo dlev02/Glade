@@ -10,5 +10,9 @@
 	     tell it the Wi-Fi network's name; it never reads where the Mac is. -->
 	<key>com.apple.security.personal-information.location</key>
 	<true/>
+	<!-- The hardened runtime blocks the Photos library without this. Glade asks only when
+	     the person presses Scan Photos Library, to find photos that look alike. -->
+	<key>com.apple.security.personal-information.photos-library</key>
+	<true/>
 </dict>
 </plist>

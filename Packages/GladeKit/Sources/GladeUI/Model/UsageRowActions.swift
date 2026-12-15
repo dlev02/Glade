@@ -31,7 +31,7 @@ struct UsageFindingLookup {
         }
         continue
       }
-      guard finding.ruleID != PickedFolder.ruleID else { continue }
+      guard !ScanEngine.windowOnlyRules.contains(finding.ruleID) else { continue }
       for raw in finding.paths {
         let clean = Protection.clean(raw)
         if exactListedByPath[clean] == nil { exactListedByPath[clean] = finding }

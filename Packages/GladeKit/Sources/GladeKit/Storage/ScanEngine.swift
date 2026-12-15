@@ -137,6 +137,8 @@ public struct ScanContext: Sendable {
   public let now: Date
   public let running: RunningApps
   public let cancel: CancelFlag
+  /// Whether the slow scanners (duplicates, similar photos) are running too.
+  public let deep: Bool
   public let progress: @Sendable (ScanProgress) -> Void
   private let limiter: Limiter
   private let measureCache: MeasureCache
@@ -146,8 +148,10 @@ public struct ScanContext: Sendable {
     config: GladeConfig, protection: Protection? = nil, home: String = NSHomeDirectory(),
     now: Date = Date(), running: RunningApps = .current(), cancel: CancelFlag = CancelFlag(),
     concurrency: Int = min(16, max(8, ProcessInfo.processInfo.activeProcessorCount)),
+    deep: Bool = false,
     progress: @escaping @Sendable (ScanProgress) -> Void = { _ in }
   ) {
+    self.deep = deep
     self.config = config
     self.protection = protection ?? Protection(config: config, home: home)
     self.home = home
@@ -325,6 +329,7 @@ public enum ScanEngine {
       SystemTempReportScanner(),
       LargeFileScanner(),
       DuplicateScanner(),
+      SimilarPhotoScanner(),
       InstalledAppScanner(),
     ]
   }
@@ -337,7 +342,7 @@ public enum ScanEngine {
     progress: @escaping @Sendable (ScanProgress) -> Void = { _ in }
   ) async -> ScanResult {
     let started = Date()
-    let context = ScanContext(config: config, cancel: cancel, progress: progress)
+    let context = ScanContext(config: config, cancel: cancel, deep: deep, progress: progress)
     let active = (scanners ?? standard).filter { deep || !$0.isDeep }
     let fullDiskAccess = FullDiskAccess.isGranted
     Log.info(.scan, "Scan started: \(active.count) scanners, Full Disk Access \(fullDiskAccess ? "on" : "off")")
@@ -374,8 +379,16 @@ public enum ScanEngine {
         }
         // An app’s data folders may also be offered on their own (its cache, say), so
         // only the app itself has to be unclaimed, and only it is claimed.
-        let owned = finding.category == .installedApps ? Array(finding.paths.prefix(1)) : finding.paths
-        guard owned.allSatisfy({ claimed[$0] == nil }) else { continue }
+        var finding = finding
+        var owned = finding.category == .installedApps ? Array(finding.paths.prefix(1)) : finding.paths
+        let taken = owned.filter { claimed[$0] != nil }
+        if !taken.isEmpty {
+          // A set of photos loses only the copies something earlier already offers.
+          guard SimilarPhotoScanner.rules.contains(finding.ruleID),
+                let trimmed = SimilarPhotoScanner.without(Set(taken), in: finding) else { continue }
+          finding = trimmed
+          owned = finding.paths
+        }
         for path in owned { claimed[path] = finding.id }
         findings.append(finding)
       }
@@ -432,13 +445,17 @@ public enum ScanEngine {
   public static func save(_ result: ScanResult) {
     guard !result.id.hasPrefix(PickedFolder.scanPrefix) else { return }
     var result = result
-    result.findings.removeAll { $0.ruleID == PickedFolder.ruleID }
+    result.findings.removeAll { ScanEngine.windowOnlyRules.contains($0.ruleID) }
     do {
       try JSONFiles.write(result, to: GladePaths.lastScan)
     } catch {
       Log.error(.scan, "Couldn’t save scan result: \(error)")
     }
   }
+
+  /// Findings made for one confirmation in the window (a picked folder, an app reset,
+  /// a plug-in chosen from the inventory). They are never saved with the scan.
+  public static let windowOnlyRules: Set<String> = [PickedFolder.ruleID, Cleaner.resetRuleID, ExtensionsScanner.pluginRuleID]
 
   public static func loadLast() -> ScanResult? {
     JSONFiles.read(ScanResult.self, from: GladePaths.lastScan)

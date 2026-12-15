@@ -80,6 +80,8 @@ export interface AppStateSnapshot {
     openUsage?: boolean
     openClean?: boolean
     openInspector?: boolean
+    /** Which Storage tab to open on, such as `map:grew`. */
+    storageTab?: string
   }
 }
 
@@ -390,6 +392,24 @@ export interface FindingDTO {
     uninstaller?: string
     needsAdministrator: boolean
   }
+  /** Every file in a set of copies: identical files, photos that look alike, a burst, a month of screenshots. */
+  copies?: CopyDTO[]
+  /** Made by the window for one clean (an app reset, a chosen folder or plug-in), not found by a scan. */
+  windowOnly?: boolean
+}
+
+export interface CopyDTO {
+  path: string
+  name: string
+  folder: string
+  bytes: number
+  modified: string
+  created: string
+  isDefaultKeeper: boolean
+  managedBy?: string
+  pixelWidth?: number
+  pixelHeight?: number
+  score?: number
 }
 
 export interface ScanResultDTO {
@@ -904,7 +924,24 @@ export interface UsageNodeDTO {
   path?: string
   bytes: number
   unlistedBytes: number
+  /** When anything inside last changed. */
+  lastUsed?: string
+  /** How much it has grown since the measurement it is compared with. */
+  deltaBytes?: number
+  previousBytes?: number
+  /** Nothing inside has changed for a year. */
+  unused?: boolean
   children: UsageNodeDTO[]
+}
+
+export interface UsageBriefDTO {
+  id: string
+  title: string
+  path?: string
+  location?: string
+  bytes: number
+  deltaBytes?: number
+  lastUsed?: string
 }
 
 export interface UsageRowActionDTO {
@@ -928,6 +965,71 @@ export interface UsageSnapshotDTO {
   unmeasuredBytes: number
   areas: UsageNodeDTO[]
   actionsByNodeId: Record<string, UsageRowActionDTO>
+  /** Space macOS clears by itself when something needs it. */
+  purgeableBytes?: number
+  snapshots?: { name: string; kind: string; purgeable?: boolean }[]
+  /** When the measurement the growth figures compare with was made. */
+  comparedWith?: string
+  growing?: UsageBriefDTO[]
+  unusedFolders?: UsageBriefDTO[]
+}
+
+export interface PhotoGroupDTO {
+  id: string
+  kind: 'similar' | 'burst' | 'screenshots'
+  title: string
+  keepsOne: boolean
+  items: { id: string; taken?: string; pixelWidth: number; pixelHeight: number; isFavourite: boolean }[]
+}
+
+export interface PhotoLibraryDTO {
+  access: 'notAsked' | 'allowed' | 'limited' | 'denied' | 'unavailable'
+  canAsk: boolean
+  scanning: boolean
+  hasScanned: boolean
+  scanned?: string
+  note?: string
+  groups: PhotoGroupDTO[]
+  outcome?: 'removed' | 'cancelled' | 'refused'
+  removed?: number
+}
+
+export interface ExtensionDTO {
+  id: string
+  name: string
+  kind: string
+  kindTitle: string
+  detail: string
+  path?: string
+  bytes?: number
+  scope: 'user' | 'everyone' | 'insideApp'
+  enabled?: boolean
+  isOldVersion: boolean
+  removable: boolean
+  /** The Cleanup item that offers this old version. */
+  findingId?: string
+}
+
+export interface AppUpdateDTO {
+  id: string
+  name: string
+  bundlePath?: string
+  channel: 'homebrew' | 'appStore' | 'itself'
+  installed?: string
+  latest?: string
+  cask?: string
+  command?: string
+}
+
+export interface AppUpdatesDTO {
+  checking: boolean
+  hasChecked: boolean
+  checked?: string
+  hasHomebrew: boolean
+  problem?: string
+  outdated: AppUpdateDTO[]
+  appStore: AppUpdateDTO[]
+  selfUpdating: AppUpdateDTO[]
 }
 
 export interface ConfigSectionDTO {
@@ -1058,6 +1160,20 @@ export interface RPC {
   'usage.cancel': [Record<string, never>, {}]
   'usage.pickForRemoval': [{ path: string; bytes: number }, { refusal: string | null }]
   'usage.cleanClosed': [{ sinceISO: string }, UsageSnapshotDTO]
+  'storage.cleanClosed': [Record<string, never>, {}]
+  'copies.choose': [{ id: string; keep?: string; remove?: string[] }, { refusal: string | null }]
+  'photos.state': [Record<string, never>, PhotoLibraryDTO]
+  'photos.scan': [Record<string, never>, PhotoLibraryDTO]
+  'photos.cancel': [Record<string, never>, PhotoLibraryDTO]
+  'photos.remove': [{ ids: string[] }, PhotoLibraryDTO]
+  'photos.openSettings': [Record<string, never>, {}]
+  'apps.reset': [{ id: string }, { refusal: string | null }]
+  'extensions.list': [Record<string, never>, { items: ExtensionDTO[] }]
+  'extensions.remove': [{ path: string }, { refusal: string | null }]
+  'extensions.openSettings': [Record<string, never>, {}]
+  'updates.state': [Record<string, never>, AppUpdatesDTO]
+  'updates.check': [Record<string, never>, AppUpdatesDTO]
+  'updates.openAppStore': [Record<string, never>, {}]
   'perf.quitApp': [{ id: string; force?: boolean }, { message: string }]
   'perf.relaunchApp': [{ id: string }, { message: string }]
   'perf.setKeepRunning': [{ id: string; keep: boolean }, {}]

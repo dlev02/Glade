@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:Packages/GladeKit/Sources/GladeUI/Resources/WebUI/assets/SettingsModal-D0o5vuoP.js
 import{c as y,u as m,r as b,j as e,m as d,n as h,o as w,i as k,g,p as j,q as S,s as A,v as N,P as C,S as T,w as L,x as G,W as I,y as P,z as M,M as E}from"./index-DVn5vC6Z.js";/**
+========
+import{c as y,u as m,r as b,j as e,m as d,n as h,o as w,i as k,g,p as j,q as S,s as A,v as N,P as C,S as T,w as L,x as G,W as I,y as P,z as M,M as E}from"./index-hh8UODpu.js";/**
+>>>>>>>> dlev/storage-map-similar-photos:Packages/GladeKit/Sources/GladeUI/Resources/WebUI/assets/SettingsModal-Cemy3nrm.js
  * @license lucide-react v0.511.0 - ISC
  *
  * This source code is licensed under the ISC license.

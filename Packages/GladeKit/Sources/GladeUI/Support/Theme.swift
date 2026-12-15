@@ -106,8 +106,8 @@ extension StorageCategory {
     case .simulators, .emulators: .simulators
     case .agentHistory, .agentWorktrees: .agents
     case .aiModels: .models
-    case .installedApps, .appCaches, .browserCaches, .appLeftovers, .appCopies: .apps
-    case .downloads, .mediaDownloads, .largeFiles, .duplicates, .games, .deviceBackups: .files
+    case .installedApps, .appCaches, .browserCaches, .appLeftovers, .appCopies, .extensions: .apps
+    case .downloads, .mediaDownloads, .largeFiles, .duplicates, .similarPhotos, .screenshots, .games, .deviceBackups: .files
     case .temporaryFiles, .logs, .trash, .documentVersions: .system
     }
   }

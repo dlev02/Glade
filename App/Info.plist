@@ -43,6 +43,8 @@
 	<string>Glade reads your Wi-Fi network's name, which macOS treats as location, to tell your networks apart in data used. It never reads where you are.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Glade reads your Wi-Fi network's name, which macOS treats as location, to tell your networks apart in data used. It never reads where you are.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Glade looks through your Photos library for photos that look alike, bursts and old screenshots, on this Mac only. Nothing is deleted until you choose it, and Photos asks you again first.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Glade pings your router and reads its status page to tell a Wi-Fi problem from an internet one.</string>
 	<key>NSAppTransportSecurity</key>

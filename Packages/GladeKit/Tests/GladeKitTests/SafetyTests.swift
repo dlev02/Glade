@@ -1121,5 +1121,49 @@ struct SafetyTests {
     #expect(receipt.freedBytes == 0)
     #expect(receipt.entries.allSatisfy { if case .skipped = $0.outcome { return true }; return false })
   }
-}
 
+  /// A plug-in chosen in Apps & Extensions becomes a finding only when it is a real
+  /// bundle directly inside this account’s plug-in folders, and photos in the Photos
+  /// library go only when they came from a set and one of that set stays.
+  @Test func pluginsAndLibraryPhotosGoOnlyWhereTheRulesAllow() throws {
+    let fm = FileManager.default
+    let plugins = home + "/Library/QuickLook"
+    let real = plugins + "/Sample Peek.qlgenerator"
+    try fm.createDirectory(atPath: real + "/Contents", withIntermediateDirectories: true)
+    try Data(repeating: 1, count: 2048).write(to: URL(fileURLWithPath: real + "/Contents/Info.plist"))
+    func offered(_ path: String) -> Bool {
+      if case .success = ExtensionsScanner.finding(for: path, home: home, protection: protection) { return true }
+      return false
+    }
+    #expect(offered(real))
+
+    // A link in the plug-in folder to something that must survive.
+    try fm.createSymbolicLink(atPath: plugins + "/Linked.qlgenerator", withDestinationPath: home + "/Documents")
+    #expect(!offered(plugins + "/Linked.qlgenerator"))
+    // The right name in the wrong place, a climb out of the folder, and other parts of the Library.
+    try fm.createDirectory(atPath: home + "/Documents/Stray.qlgenerator", withIntermediateDirectories: true)
+    #expect(!offered(home + "/Documents/Stray.qlgenerator"))
+    #expect(!offered(plugins + "/../../Documents/Stray.qlgenerator"))
+    #expect(!offered(plugins + "/../../Documents/report.txt"))
+    #expect(!offered(plugins))
+    try fm.createDirectory(atPath: home + "/Library/LaunchAgents", withIntermediateDirectories: true)
+    try Data().write(to: URL(fileURLWithPath: home + "/Library/LaunchAgents/com.example.agent.plist"))
+    #expect(!offered(home + "/Library/LaunchAgents/com.example.agent.plist"))
+    #expect(!offered(home + "/.ssh/id_ed25519"))
+    #expect(fm.fileExists(atPath: home + "/Documents/report.txt"))
+
+    // A plug-in finding is for one confirmation in the window and is never saved.
+    #expect(ScanEngine.windowOnlyRules.contains(ExtensionsScanner.pluginRuleID))
+
+    func item(_ id: String) -> PhotoLibraryGroup.Item { .init(id: id, taken: nil, pixelWidth: 4032, pixelHeight: 3024) }
+    let groups = [
+      PhotoLibraryGroup(id: "alike", kind: .similar, title: "2 photos that look alike", items: [item("a"), item("b")]),
+      PhotoLibraryGroup(id: "shots", kind: .screenshots, title: "March 2026", items: [item("s1"), item("s2")]),
+    ]
+    #expect(Cleaner.photoLibraryRefusal(["b"], in: groups) == nil)
+    #expect(Cleaner.photoLibraryRefusal(["s1", "s2"], in: groups) == nil)
+    #expect(Cleaner.photoLibraryRefusal(["a", "b"], in: groups) != nil)
+    #expect(Cleaner.photoLibraryRefusal(["b", "not-from-a-set"], in: groups) != nil)
+    #expect(Cleaner.photoLibraryRefusal([], in: groups) != nil)
+  }
+}

@@ -23,9 +23,22 @@ public enum Snapshotter {
     "settings", "settings-advanced", "settings-alerts", "settings-assistant",
     "settings-general", "settings-network", "settings-protection", "settings-report",
     "settings-search", "setup", "setup-done",
-    "storage", "storage-advice", "storage-confirm", "storage-empty",
-    "storage-everything", "storage-inspector", "storage-minimum", "storage-review",
-    "storage-scanning", "window", "window-battery", "window-network", "window-security",
+    "storage", "storage-advice", "storage-apps", "storage-bursts", "storage-confirm",
+    "storage-duplicates", "storage-empty", "storage-everything", "storage-extensions",
+    "storage-inspector", "storage-leftovers", "storage-map", "storage-map-grew",
+    "storage-map-unused", "storage-minimum", "storage-photos", "storage-photos-library",
+    "storage-review", "storage-scanning", "storage-screenshots", "storage-updates",
+    "window", "window-battery", "window-network", "window-security",
+  ]
+
+  /// The Storage tab, and the part of it, that a screen opens on.
+  static let storageTabs: [String: String] = [
+    "storage-map": "map", "storage-map-grew": "map:grew", "storage-map-unused": "map:unused",
+    "storage-duplicates": "photos:duplicates", "storage-photos": "photos:similar",
+    "storage-bursts": "photos:bursts", "storage-screenshots": "photos:screenshots",
+    "storage-photos-library": "photos:library",
+    "storage-apps": "apps:apps", "storage-updates": "apps:updates", "storage-leftovers": "apps:leftovers",
+    "storage-extensions": "apps:extensions",
   ]
 
   public enum SnapshotError: Error, LocalizedError {
@@ -137,6 +150,12 @@ public enum Snapshotter {
       model.showsSetup = true
     case "storage-empty":
       model.scan = nil
+    case "storage-map", "storage-map-grew", "storage-map-unused":
+      model.usage = AppModel.sampleUsage(volume: model.snapshot?.disk ?? .current())
+    case "storage-photos-library":
+      model.scanPhotoLibrary()
+    case "storage-updates":
+      model.checkAppUpdates()
     case "assistant-empty":
       model.messages = []
     case "assistant-thinking":
