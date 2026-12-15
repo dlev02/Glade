@@ -5,18 +5,21 @@ import Testing
 /// The readers that turn what macOS prints into disk health and accessory batteries,
 /// settings written by older versions, and the upkeep jobs’ promise to change nothing
 /// on a dry run. Every name and number here is made up.
-@Suite(.serialized)
-struct MaintenanceAndHealthTests {
-  // MARK: Disk health
+extension DiskFixtureTests {
+  @Suite struct MaintenanceAndHealthTests {
+    // MARK: Disk health
 
-  private let volume: [String: Any] = [
-    "DeviceIdentifier": "disk3s1s1",
-    "BusProtocol": "Apple Fabric",
-    "MediaName": "",
-    "SMARTStatus": "Verified",
-    "APFSPhysicalStores": [["APFSPhysicalStore": "disk0s2"]],
-  ]
+    private let volume: [String: Any] = [
+      "DeviceIdentifier": "disk3s1s1",
+      "BusProtocol": "Apple Fabric",
+      "MediaName": "",
+      "SMARTStatus": "Verified",
+      "APFSPhysicalStores": [["APFSPhysicalStore": "disk0s2"]],
+    ]
+  }
+}
 
+extension DiskFixtureTests.MaintenanceAndHealthTests {
   @Test func diskHealthReadsAnAppleSolidStateDisk() {
     let physical: [String: Any] = [
       "MediaName": "EXAMPLE SSD 1024",

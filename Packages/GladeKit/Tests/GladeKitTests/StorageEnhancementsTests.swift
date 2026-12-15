@@ -8,27 +8,30 @@ import UniformTypeIdentifiers
 /// The parts of the storage additions that can lose data or quietly go wrong: which
 /// copy of a set stays, what the photo scan may look at, what counts as grown or
 /// unused, and what resetting an app may move. All of it runs in a fake home folder.
-@Suite(.serialized)
-struct StorageEnhancementsTests {
-  let base: String
-  let home: String
-  let protection: Protection
+extension DiskFixtureTests {
+  @Suite struct StorageEnhancementsTests {
+    let base: String
+    let home: String
+    let protection: Protection
 
-  init() throws {
-    base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/glade-storage-\(UUID().uuidString.prefix(8))"
-    home = base + "/home"
-    GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
-    for folder in ["Desktop", "Downloads", "Documents", "Pictures", "Library/Application Support", ".ssh"] {
-      try FileManager.default.createDirectory(atPath: home + "/" + folder, withIntermediateDirectories: true)
+    init() throws {
+      base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/glade-storage-\(UUID().uuidString.prefix(8))"
+      home = base + "/home"
+      GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
+      for folder in ["Desktop", "Downloads", "Documents", "Pictures", "Library/Application Support", ".ssh"] {
+        try FileManager.default.createDirectory(atPath: home + "/" + folder, withIntermediateDirectories: true)
+      }
+      try Data("key".utf8).write(to: URL(fileURLWithPath: home + "/.ssh/id_ed25519"))
+      protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
     }
-    try Data("key".utf8).write(to: URL(fileURLWithPath: home + "/.ssh/id_ed25519"))
-    protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
-  }
 
-  private var context: ScanContext {
-    ScanContext(config: GladeConfig(), protection: protection, home: home, running: RunningApps())
+    private var context: ScanContext {
+      ScanContext(config: GladeConfig(), protection: protection, home: home, running: RunningApps())
+    }
   }
+}
 
+extension DiskFixtureTests.StorageEnhancementsTests {
   private func scan(_ findings: [Finding]) -> ScanResult {
     ScanResult(started: Date(), finished: Date(), volume: .current(), findings: findings, skipped: [], timings: [:], hasFullDiskAccess: false)
   }

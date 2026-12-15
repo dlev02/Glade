@@ -5,46 +5,49 @@ import Testing
 /// The one automated test in the project, because this is the code that can lose
 /// data: the safety policy and the cleaner, run against a fake home folder full of
 /// things that must survive.
-@Suite(.serialized)
-struct SafetyTests {
-  let home: String
-  let outside: String
-  let protection: Protection
+extension DiskFixtureTests {
+  @Suite struct SafetyTests {
+    let home: String
+    let outside: String
+    let protection: Protection
 
-  init() throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/glade-safety-\(UUID().uuidString.prefix(8))"
-    home = base + "/home"
-    // Receipts and logs from these tests belong with the fixture, not in the real History.
-    GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
-    outside = base + "/outside"
-    let files = [
-      "Library/Caches/com.example.app/data.bin",
-      "Library/Caches/com.example.withlibrary/Old.photoslibrary/originals/a.jpg",
-      "Library/Developer/Xcode/DerivedData/App-abcdefghijklmnopqrstuvwxyzab/Build/x.o",
-      ".ssh/id_ed25519",
-      ".claude/projects/-Users-me-App/memory/MEMORY.md",
-      ".claude/projects/-Users-me-App/session.jsonl",
-      "Documents/report.txt",
-      "Downloads/old-installer.dmg",
-      "Library/Mobile Documents/com~apple~CloudDocs/thesis.pages",
-      "proj/.git/HEAD",
-      "proj/.env",
-      "proj/node_modules/pkg/index.js",
-      "proj/src/main.swift",
-    ]
-    for file in files {
-      let path = home + "/" + file
-      try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-      try Data(repeating: 7, count: 4096).write(to: URL(fileURLWithPath: path))
+    init() throws {
+      let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/glade-safety-\(UUID().uuidString.prefix(8))"
+      home = base + "/home"
+      // Receipts and logs from these tests belong with the fixture, not in the real History.
+      GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
+      outside = base + "/outside"
+      let files = [
+        "Library/Caches/com.example.app/data.bin",
+        "Library/Caches/com.example.withlibrary/Old.photoslibrary/originals/a.jpg",
+        "Library/Developer/Xcode/DerivedData/App-abcdefghijklmnopqrstuvwxyzab/Build/x.o",
+        ".ssh/id_ed25519",
+        ".claude/projects/-Users-me-App/memory/MEMORY.md",
+        ".claude/projects/-Users-me-App/session.jsonl",
+        "Documents/report.txt",
+        "Downloads/old-installer.dmg",
+        "Library/Mobile Documents/com~apple~CloudDocs/thesis.pages",
+        "proj/.git/HEAD",
+        "proj/.env",
+        "proj/node_modules/pkg/index.js",
+        "proj/src/main.swift",
+      ]
+      for file in files {
+        let path = home + "/" + file
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 4096).write(to: URL(fileURLWithPath: path))
+      }
+      try FileManager.default.createDirectory(atPath: outside + "/victim", withIntermediateDirectories: true)
+      try Data("keep".utf8).write(to: URL(fileURLWithPath: outside + "/victim/file.txt"))
+      // A cache entry that is really a link to Documents, and a cache folder that is a link out of home.
+      try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches/link-to-documents", withDestinationPath: home + "/Documents")
+      try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches/escape", withDestinationPath: outside)
+      protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
     }
-    try FileManager.default.createDirectory(atPath: outside + "/victim", withIntermediateDirectories: true)
-    try Data("keep".utf8).write(to: URL(fileURLWithPath: outside + "/victim/file.txt"))
-    // A cache entry that is really a link to Documents, and a cache folder that is a link out of home.
-    try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches/link-to-documents", withDestinationPath: home + "/Documents")
-    try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches/escape", withDestinationPath: outside)
-    protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
   }
+}
 
+extension DiskFixtureTests.SafetyTests {
   private func exists(_ relative: String) -> Bool {
     FileManager.default.fileExists(atPath: home + "/" + relative)
   }

@@ -7,21 +7,24 @@ import Testing
 /// who signed a program, which apps hold a privacy permission. These run its parsers
 /// and checks against made-up files in a temporary folder, and hold it to the safety
 /// policy: nothing protected is looked at, nothing is written, nothing leaves the Mac.
-@Suite(.serialized)
-struct SecurityAuditTests {
-  let base: String
-  let home: String
-  let protection: Protection
+extension DiskFixtureTests {
+  @Suite struct SecurityAuditTests {
+    let base: String
+    let home: String
+    let protection: Protection
 
-  init() throws {
-    // The policy works on real paths, so the fixture’s is spelled the way it would spell it.
-    base = Protection.clean(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path) + "/glade-security-\(UUID().uuidString.prefix(8))"
-    home = base + "/home"
-    GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
+    init() throws {
+      // The policy works on real paths, so the fixture’s is spelled the way it would spell it.
+      base = Protection.clean(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path) + "/glade-security-\(UUID().uuidString.prefix(8))"
+      home = base + "/home"
+      GladePaths.supportOverride = URL(fileURLWithPath: base + "/support", isDirectory: true)
+      try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+      protection = Protection(config: GladeConfig(), home: home, extraScopes: [])
+    }
   }
+}
 
+extension DiskFixtureTests.SecurityAuditTests {
   private func write(_ relative: String, _ contents: Data = Data("x".utf8), executable: Bool = false) throws -> String {
     let path = base + "/" + relative
     try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
