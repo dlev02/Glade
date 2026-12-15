@@ -6,6 +6,37 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Glade</title>
         <item>
+            <title>0.7.0</title>
+            <pubDate>Tue, 15 Dec 2026 04:22:33 -0600</pubDate>
+            <link>https://github.com/dlev02/Glade/releases/tag/v0.7.0</link>
+            <sparkle:version>12</sparkle:version>
+            <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+### A redesigned, faster window
+
+- **New dark and light interface.** Glade's main window has been rebuilt from the ground up with crisp surfaces, 1px borders, tabular numbers, custom menus, live Settings search, and warm charcoal dark and porcelain light themes that follow System appearance automatically.
+- **Collapsible sidebar (`⌥⌘S`).** Collapse the sidebar into a 56px icon rail or keep it expanded with integrated Assistant conversations, quick bulk conversation cleanup (`Delete Chats Below…` / `Delete Other Chats…`), and a hoverable storage breakdown meter.
+- **Instant navigation and lower memory use.** Switching sections, toggling the sidebar or inspector (`⌥⌘I`), and ticking Storage items now respond immediately, with incremental state updates and lazy-loaded modals cutting window memory use dramatically.
+- **Focused sub-tabs.** Battery and Network now group their detail panels cleanly (`Overview | Power | Awake & Sleep` and `Overview | Devices | Data Used | Little Snitch`), and Performance puts app filters and search directly in the Apps & Simulators header.
+
+### Clearer Macintosh HD breakdown
+
+- **Far less mystery space.** Overview's storage bar now breaks out **Installed Apps**, **macOS & System**, and **Home & App Data** alongside reclaimable categories instead of lumping hundreds of gigabytes into "Everything Else".
+
+### Faster scans and monitoring
+
+- **Quicker scans, disk walks and cleaning.** Storage scanners, whole-disk usage walks, protection checks, and clean planning now use bulk directory reads, parallel phases, and cached installed-app lookups, while live network traffic uses lighter process-to-app grouping.
+
+### Fixed
+
+- Suppressed the stray browser Reload item on right-click and aligned sidebar icon buttons cleanly.
+- Kept Free Up Memory's action buttons visible above the fold without repeating size text in row subtitles.
+- Fixed Settings › General preview cards so they reflect your chosen accent colour.
+]]></description>
+            <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.7.0/Glade-0.7.0.zip" length="14904341" type="application/octet-stream" sparkle:edSignature="KbPxYUn0U0ynfxk1hqKDQ3x7CE8FySk9HmT0sMHwxLVjirpvsZlCzFdatDBQ3ypKCCwEKWNrjgPJrUZUaB+tAA=="/>
+        </item>
+        <item>
             <title>0.6.0</title>
             <pubDate>Sun, 13 Dec 2026 05:38:22 -0600</pubDate>
             <link>https://github.com/dlev02/Glade/releases/tag/v0.6.0</link>
@@ -55,50 +86,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 ]]></description>
             <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.5.1/Glade-0.5.1.zip" length="18352466" type="application/octet-stream" sparkle:edSignature="T96CK9b+ICKf+jS2nyuhasf1SLVV4oaWylBWlg8HT5mngovtnJ+oPOfqVx/9yg4stiy9CzqSaaplf360uzpSBA=="/>
         </item>
-        <item>
-            <title>0.5.0</title>
-            <pubDate>Sat, 21 Nov 2026 01:18:36 -0600</pubDate>
-            <link>https://github.com/dlev02/Glade/releases/tag/v0.5.0</link>
-            <sparkle:version>9</sparkle:version>
-            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[
-### The Assistant can do what it suggests
-
-- **Approve, and it's done.** When an answer suggests quitting idle apps, shutting down a simulator, a Careful clean, restarting a leaking macOS helper such as the Wi-Fi menu, or a speed test, a card under the answer lists each one with **Approve** and **Not Now**. A clean it ran has **Put Back**, and after a speed test the Assistant tells you what the result means.
-- **Choose how much it does by itself.** Settings › Assistant › Actions, also at the bottom of the conversation: **Ask Every Time** (the default) waits for you; **Auto** has a second AI check each action and runs it if that AI approves; **Full Access** runs them straight away.
-- **Glade's rules still decide.** Only what Free Up Memory or the clean level would choose, or what you named, ever runs by itself. Personal files, anything permanent and a speed test on a metered connection always wait for you, and the second AI can stop an action but never allow one. In Auto or Full Access, an app you asked to uninstall goes to the Trash without the extra confirmation, one at a time.
-
-### Uninstall any app
-
-- Apps that belong to the system, which includes most from the App Store such as iMovie, Keynote and Xcode, can now be uninstalled from Glade like any other. Glade asks Finder to move the app, and Finder asks for your password or Touch ID; Glade never sees it. The first time, macOS asks whether Glade may control Finder. **Put Back** brings the app back the same way.
-- The Assistant can now propose these apps when you name them, ticked like the rest.
-- On the command line, `glade uninstall --finder` and `glade undo --finder` do the same.
-
-### Assistant
-
-- **Your conversations are kept.** A column beside the conversation lists earlier ones under Pinned, Today, Yesterday and so on. Open any to read it or carry on, and rename, pin or delete it from its menu. Starting a new conversation no longer loses the last one.
-- **Questions go where you meant.** A pasted screenshot's file name no longer turns a question into a clean-up ("CleanShot" isn't "clean"), and a follow-up in a conversation about your network still gets your network's readings.
-- **It knows what Glade can do with your router.** The Assistant is told whether your gateway's access code is saved, so it no longer says it can't see it or sends you to the sticker.
-- **Effort for each AI.** Choose how hard each AI thinks, and the second opinion too, in Settings › Assistant or under the question box.
-- **Signing in to an AI is one click.** An AI that needs signing in, such as Gemini, has **Sign In…**, which opens Terminal running its command, and a button to copy the command. Glade looks again when you come back.
-- **Links in answers open.** A web address in an answer can be clicked.
-
-### Performance and Network
-
-- **Unfamiliar names explain themselves.** `swift-frontend` says it's the Swift compiler, `node` says it's JavaScript and which app started it, and macOS helpers that leak, such as the Wi-Fi menu, are marked when they use far more memory than usual.
-- **Forget removes your router's access code.** It did nothing when a different copy of Glade had saved the code; now it removes it, or says why it couldn't.
-- **Little Snitch's import date and Import Again… sit together** at the top of its card.
-
-### Fixed
-
-- An app you deleted by hand but installed with Homebrew no longer keeps its leftovers hidden from App Leftovers.
-]]></description>
-            <enclosure url="https://github.com/dlev02/Glade/releases/download/v0.5.0/Glade-0.5.0.zip" length="15946122" type="application/octet-stream" sparkle:edSignature="Qrk0PC38+DTryD/aSPDFQRmUNE1isW7pV88pyOTwXujGiGx5IdRxJaZI7BPn+IDGYTe54+Rd4rKyiAV3qIBLDw=="/>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: DkNJb8ieWPF1ddvLnkRrQFCxvoYxX+QnBx0KC36BpRkJjarLump7/bhkY/OvCDUHax0R3Qq0q+vdp1Nn7LxwBg==
-length: 9613
+edSignature: q8bWLIzpmfLHhmhZLe+I9b57Wgv3q4fTK+2Ls6vvkz3nMt6dqyLhvgVvM7CcrCM325rV3wiv/GTfAEbf9tWCCA==
+length: 8142
 -->
