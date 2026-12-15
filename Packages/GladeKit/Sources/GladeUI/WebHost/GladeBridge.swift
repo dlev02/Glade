@@ -27,7 +27,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
   ]
   private static let immediateFlushMethods: Set<String> = [
     "nav.setSection",
-    "storage.setSelected", "storage.setLevel", "storage.resetSelection", "storage.focusClean", "storage.endCleanFocus",
+    "copies.choose", "storage.setSelected", "storage.setLevel", "storage.resetSelection", "storage.focusClean", "storage.endCleanFocus",
     "relief.open", "relief.setChosen", "relief.dismiss",
     "maintenance.refresh", "maintenance.run",
     "settings.updateAppearance", "settings.updateConfig", "settings.addNote", "settings.removeNote", "settings.finishSetup",

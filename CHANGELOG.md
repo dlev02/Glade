@@ -9,6 +9,8 @@
 
 ### See where the space went
 
+- **Storage controls.** The active tab is underlined. Choose a cleanup level or sort your apps from a menu.
+
 - **Storage Map.** A new tab in Storage draws the whole disk to scale: every folder is a tile as big as the space it takes. Click to go inside, and use the path above to come back out.
 - **What Grew.** Glade now remembers earlier measurements, so it can show which folders got bigger since, and by how much.
 - **Unused 1 yr+.** Big folders where nothing has changed for a year, biggest first.
@@ -17,7 +19,7 @@
 
 ### Duplicates and photos that look alike
 
-- **Choose which copy stays.** Duplicate files are shown side by side with where each one is, its size and date. Glade marks the one it would keep; **Keep This** swaps it. One copy of every set always stays.
+- **Choose which copy stays.** Duplicate files are shown side by side with where each one is, its size and date. Glade marks the one it would keep; Click a picture or file row to select it. **Keep This** swaps the copy that stays, and Glade remembers your choice with the scan.
 - **Similar Photos, Bursts and Old Screenshots.** A Deep Scan now finds pictures that look almost the same, runs of shots taken seconds apart, and screenshots older than 90 days, with thumbnails so you can compare them. Nothing is ticked for you, and what you remove goes to the Trash.
 - **Smaller duplicate pictures count.** Identical pictures of 100 KB or more are now found; other files still need to be 1 MB or more.
 - **Scan Photos Library (optional).** Press it and allow access, and Glade compares the photos in your Photos library on this Mac. Deleting is done by Photos, which asks you first and keeps them in Recently Deleted for 30 days.

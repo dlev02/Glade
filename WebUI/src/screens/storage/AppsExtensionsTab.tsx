@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Ellipsis, Lock, Puzzle, RefreshCw } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { AppUpdateDTO, AppUpdatesDTO, ExtensionDTO, FindingDTO } from '../../bridge/types'
-import { AppIcon, ProgressBar, Segmented, useMenu } from '../../components/UI'
+import { AppIcon, ProgressBar, Segmented, Select, useMenu } from '../../components/UI'
 import { bytes, number } from '../../utils/format'
 import { FindingIcon, Recovery } from './StorageInspector'
 import { ago, useCleanClosed } from './storageExtras'
@@ -45,7 +45,8 @@ function Apps() {
   return (
     <>
       <div className="between">
-        <Segmented exact options={orders} value={order} onChange={setOrder} />
+        <span className="sub shrink-0">Sort by</span>
+        <Select label="Sort apps by" options={orders.map(value => ({ value, label: value }))} value={order} onChange={setOrder} />
         <input type="search" className="min-w-0 grow" aria-label="Search apps" placeholder="Search apps"
           value={query} onChange={event => setQuery(event.target.value)} />
       </div>
@@ -212,7 +213,7 @@ function Leftovers() {
         <strong>{bytes(combinedBytes(items))}</strong>
       </div>
       {items.map(item => (
-        <div key={item.id} className={line + ' hoverable'} title={item.paths.join('\n')}
+        <div key={item.id} className={line + ' hoverable selectable-row'} title={item.paths.join('\n')}
           onContextMenu={event => menu.show(event, {
             'Show in Cleanup': () => showInCleanup(item.id),
             ...pathActions(item.paths, item.paths.length === 1),

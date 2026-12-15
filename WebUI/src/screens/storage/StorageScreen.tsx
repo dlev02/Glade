@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Keybo
 import { ChevronRight, HardDrive, Lock, ScanSearch, Sparkles } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { FindingDTO } from '../../bridge/types'
-import { ProgressBar, Segmented, useMenu } from '../../components/UI'
+import { ProgressBar, Segmented, Select, useMenu } from '../../components/UI'
 import { bytes, number, percent } from '../../utils/format'
 import { FindingIcon, Recovery, Uninstaller } from './StorageInspector'
 import { combinedBytes, highlight, selectable, setChecked, useChecked, useHighlights, useStorageActions } from './storageSelection'
@@ -168,7 +168,13 @@ export default function StorageScreen() {
   }, [command])
   return (
     <div className="stack">
-      <div className="row"><Segmented exact options={storageTabs} value={tab} onChange={next => showStorageTab(next)} /></div>
+      <div className="storage-tabs" role="group" aria-label="Storage">
+        {storageTabs.map(name => (
+          <button className="plain" key={name} aria-pressed={name === tab} onClick={() => showStorageTab(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
       {tab === 'Cleanup' && <Cleanup />}
       {tab === 'Storage Map' && <StorageMapTab initial={part} />}
       {tab === 'Duplicates & Photos' && <DuplicatesPhotosTab initial={part} />}
@@ -318,8 +324,13 @@ function Cleanup() {
       </div>
       <div className="between">
         <div className="row flex-wrap">
-          <Segmented
-            options={['careful', 'balanced', 'aggressive'] as const}
+          <span className="sub">Cleanup level</span>
+          <Select label="Cleanup level"
+            options={[
+              { value: 'careful', label: 'Careful' },
+              { value: 'balanced', label: 'Balanced' },
+              { value: 'aggressive', label: 'Aggressive' },
+            ] as const}
             value={state.config.level}
             onChange={level => glade.call('storage.setLevel', { level })}
           />

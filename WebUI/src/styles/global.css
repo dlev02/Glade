@@ -1440,3 +1440,50 @@ dialog.quick-open::backdrop {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.storage-tabs {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.storage-tabs button.plain {
+  padding: 5px 4px 9px;
+  color: var(--text-secondary);
+  border-radius: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+.storage-tabs button.plain[aria-pressed='true'] {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+/* Stretch the native label across the card, keeping the separate Keep This action above it. */
+.copy,
+.selectable-row {
+  position: relative;
+  isolation: isolate;
+}
+.copy-check .check-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 13px;
+}
+.copy-check input {
+  box-shadow: 0 0 0 8px var(--bg-elevated);
+}
+.selectable-row .check-hit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.copy .swap,
+.selectable-row button {
+  position: relative;
+  z-index: 2;
+}

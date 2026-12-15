@@ -158,7 +158,7 @@ export default function AdvancedTab() {
           )}
           <div className="py-2">
             <button
-              className="plain"
+              className="plain -ml-[11px]"
               onClick={() => glade.call('system.openExternal', { url: info.repositoryURL })}
             >
               Glade on GitHub <ExternalLink />

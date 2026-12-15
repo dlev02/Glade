@@ -43,6 +43,14 @@ function copiesOf(item: FindingDTO): CopyDTO[] {
   })
 }
 
+// The selected bytes change with each click. Keep groups in their original
+// size order so the next picture stays under the pointer.
+function extraBytes(item: FindingDTO) {
+  return item.copies?.length
+    ? item.copies.reduce((sum, copy) => sum + (copy.managedBy || copy.isDefaultKeeper ? 0 : copy.bytes), 0)
+    : item.bytes
+}
+
 function Picture({ source, name, wide }: { source?: string; name: string; wide?: boolean }) {
   const [failed, fail] = useState(false)
   const kind = extension(name)
@@ -122,10 +130,10 @@ function CopySet({ item, ticked, act }: {
           return asPictures ? (
             <figure key={copy.path} className="copy" data-keep={kept || undefined} data-going={on || undefined}
               title={copy.path} onContextMenu={event => act.menu(event, item, copy)}>
-              <div className="relative">
+              <div>
                 <Picture source={pictures.has(extension(copy.name)) ? thumbnail('path', copy.path) : undefined} name={copy.name} />
                 <div className="absolute left-1.5 top-1.5 flex gap-1">{label}{swap}</div>
-                {tick && <div className="absolute right-1 top-1 rounded-lg bg-(--bg-elevated)">{tick}</div>}
+                {tick && <div className="copy-check">{tick}</div>}
               </div>
               <figcaption>
                 <p className="truncate font-medium">{copy.name}</p>
@@ -134,7 +142,7 @@ function CopySet({ item, ticked, act }: {
               </figcaption>
             </figure>
           ) : (
-            <div key={copy.path} className="row border-t border-(--border-subtle) px-4 py-2" data-going={on || undefined}
+            <div key={copy.path} className="row selectable-row border-t border-(--border-subtle) px-4 py-2" data-going={on || undefined}
               title={copy.path} onContextMenu={event => act.menu(event, item, copy)}>
               <span className="flex w-[34px] shrink-0 justify-center">{tick || (kept ? <Check className="good" /> : <Lock className="muted" />)}</span>
               <Picture name={copy.name} wide />
@@ -237,7 +245,7 @@ function Library({ kind }: { kind: PhotoGroupDTO['kind'] }) {
                 const on = chosen.has(item.id)
                 return (
                   <figure key={item.id} className="copy" data-keep={kept || undefined} data-going={on || undefined}>
-                    <div className="relative">
+                    <div>
                       <Picture source={thumbnail('asset', item.id)} name="photo.jpg" />
                       <div className="absolute left-1.5 top-1.5 flex gap-1">
                         {kept && <span className="badge keep"><Check />Keep</span>}
@@ -250,7 +258,7 @@ function Library({ kind }: { kind: PhotoGroupDTO['kind'] }) {
                         {item.isFavourite && <span className="badge" title="A favourite"><Heart /></span>}
                       </div>
                       {!kept && (
-                        <div className="absolute right-1 top-1 rounded-lg bg-(--bg-elevated)">
+                        <div className="copy-check">
                           <label className="check-hit !m-0" title="Delete in Photos">
                             <input type="checkbox" checked={on} aria-label="Delete this photo"
                               onChange={event => tick(item.id, event.target.checked)} />
@@ -289,7 +297,7 @@ export default function DuplicatesPhotosTab({ initial }: { initial?: string }) {
   const menu = useMenu()
   const sets = useMemo(() => (scan?.findings ?? []).filter(isSet), [scan])
   const shown = useMemo(() => sets.filter(item => belongs(kind, item)).sort((a, b) =>
-    kind === 'Old Screenshots' ? Date.parse(b.lastUsed ?? '') - Date.parse(a.lastUsed ?? '') : b.bytes - a.bytes), [sets, kind])
+    kind === 'Old Screenshots' ? Date.parse(b.lastUsed ?? '') - Date.parse(a.lastUsed ?? '') : extraBytes(b) - extraBytes(a)), [sets, kind])
   const ticked = sets.filter(item => checked.has(item.id) && selectable(item))
   const files = ticked.reduce((sum, item) => sum + item.paths.length, 0)
   const total = ticked.reduce((sum, item) => sum + item.bytes, 0)
@@ -335,7 +343,7 @@ export default function DuplicatesPhotosTab({ initial }: { initial?: string }) {
         <Segmented exact options={kinds} value={kind} onChange={next => { setKind(next); setLimit(40) }} />
         <div className="row shrink-0">
           {shown.length > 0 && (
-            <span className="sub">{number(shown.length, 0)} {shown.length === 1 ? 'set' : 'sets'} · {bytes(shown.reduce((sum, item) => sum + item.bytes, 0))}</span>
+            <span className="sub">{number(shown.length, 0)} {shown.length === 1 ? 'set' : 'sets'} · {bytes(shown.reduce((sum, item) => sum + extraBytes(item), 0))}</span>
           )}
           <button disabled={scanning} onClick={() => glade.call('storage.scan', { deep: true })}><ScanSearch />Deep Scan</button>
         </div>
