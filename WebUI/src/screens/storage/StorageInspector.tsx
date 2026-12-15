@@ -1,9 +1,10 @@
+import { useMemo } from 'react'
 import { AppWindow, Bot, Box, Code2, Ellipsis, Folder, HardDrive, Lock, PanelRight, Smartphone } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { FindingDTO } from '../../bridge/types'
 import { AppIcon, useMenu } from '../../components/UI'
 import { bytes, number } from '../../utils/format'
-import { combinedBytes, selectable, setChecked, useHighlights, useStorageActions } from './storageSelection'
+import { combinedBytes, selectable, setChecked, useChecked, useHighlights, useStorageActions } from './storageSelection'
 
 const symbols = {
   apps: AppWindow,
@@ -63,7 +64,7 @@ export function Uninstaller({ item }: { item: FindingDTO }) {
   )
 }
 
-function Inclusion({ item }: { item: FindingDTO }) {
+function Inclusion({ item, checked }: { item: FindingDTO; checked: boolean }) {
   if (item.hasOwnUninstaller) {
     return (
       <div>
@@ -87,7 +88,7 @@ function Inclusion({ item }: { item: FindingDTO }) {
     <div>
       <label className="row w-full cursor-pointer justify-between py-1 -my-1">
         <span className="font-medium">Include in clean</span>
-        <input type="checkbox" checked={item.selected} onChange={event => setChecked([item], event.target.checked)} />
+        <input type="checkbox" checked={checked} onChange={event => setChecked([item], event.target.checked)} />
       </label>
       {item.needsPassword && <p className="sub mt-2">Finder asks for your password to move this app.</p>}
     </div>
@@ -163,13 +164,14 @@ function Locations({ item }: { item: FindingDTO }) {
 }
 
 export default function StorageInspector() {
-  const { state, open } = useGlade()
+  const { state, open } = useGlade(['scan', 'cleanSelection'])
   const ids = useHighlights()
+  const { checked, overrides } = useChecked()
   const { review, busy } = useStorageActions()
-  const items = state.scan?.findings.filter(item => ids.has(item.id)) ?? []
+  const items = useMemo(() => state.scan?.findings.filter(item => ids.has(item.id)) ?? [], [state.scan, ids])
   const item = items[0]
   if (!item) {
-    const selected = state.scan?.findings.filter(finding => finding.selected) ?? []
+    const selected = state.scan?.findings.filter(finding => checked.has(finding.id)) ?? []
     const { count, selectedBytes, immediateBytes, trashBytes } = state.cleanSelection
     if (!count || !selected.length) {
       return <div className="empty"><PanelRight className="mx-auto mb-2" />Select an item to inspect</div>
@@ -200,7 +202,7 @@ export default function StorageInspector() {
             {trashBytes > 0 && ' · ' + bytes(trashBytes) + ' to Trash'}
           </p>
         </div>
-        <button className="primary w-full" disabled={busy} onClick={() => open('clean')}>
+        <button className="w-full" disabled={busy} onClick={() => open('clean')}>
           {action}
         </button>
         <section>
@@ -225,8 +227,8 @@ export default function StorageInspector() {
         <div className="metric">{bytes(combinedBytes(items))}</div>
         <p className="sub">{number(removable.length)} removable · {number(items.length - removable.length)} blocked</p>
         <div className="row">
-          <button disabled={removable.every(item => item.selected)} onClick={() => setChecked(removable, true)}>Select All</button>
-          <button disabled={!removable.some(item => item.selected)} onClick={() => setChecked(removable, false)}>Deselect All</button>
+          <button disabled={removable.every(item => checked.has(item.id))} onClick={() => setChecked(removable, true)}>Select All</button>
+          <button disabled={!removable.some(item => checked.has(item.id))} onClick={() => setChecked(removable, false)}>Deselect All</button>
         </div>
         <button className="primary" disabled={!removable.length || busy} onClick={() => review(removable)}>Free Up Selected…</button>
       </div>
@@ -250,8 +252,10 @@ export default function StorageInspector() {
       <section className="rounded-xl border border-(--border-subtle) bg-(--bg-surface) p-3">
         {app && <h3 className="mb-2">Uninstall</h3>}
         {!app && item.isBlocked && <h3 className="mb-2">Can’t be removed now</h3>}
-        <Inclusion item={item} />
-        {!app && item.reason && <p className="sub mt-2">{item.reason}</p>}
+        <Inclusion item={item} checked={checked.has(item.id)} />
+        {!app && (overrides.has(item.id) || item.reason) && (
+          <p className="sub mt-2">{overrides.has(item.id) ? 'You chose this.' : item.reason}</p>
+        )}
       </section>
       {!app && (
         <section>

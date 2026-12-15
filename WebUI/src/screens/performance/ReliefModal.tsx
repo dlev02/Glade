@@ -19,7 +19,29 @@ export default function ReliefModal() {
     }
   }
   return (
-    <Modal title="Free Up Memory" close={dismiss} width={590}>
+    <Modal
+      title="Free Up Memory"
+      close={dismiss}
+      width={590}
+      footer={
+        step.status === 'confirm' ? (
+          <footer>
+            <button onClick={dismiss}>Cancel</button>
+            <button
+              className="primary"
+              disabled={!chosenIDs.length}
+              onClick={() => glade.call('relief.perform')}
+            >
+              Free Up Memory
+            </button>
+          </footer>
+        ) : result ? (
+          <footer>
+            <button onClick={dismiss}>Done</button>
+          </footer>
+        ) : undefined
+      }
+    >
       {step.status === 'confirm' ? (
         <>
           {plan.actions.map((a) => (
@@ -36,7 +58,7 @@ export default function ReliefModal() {
                   {a.name}
                 </b>
                 <div className="sub">
-                  {a.why} {a.facts} {a.caveat}
+                  {[a.why || a.facts, a.caveat].filter(Boolean).join(' ')}
                 </div>
               </div>
               <span className="shrink-0 whitespace-nowrap font-medium">{bytes(a.memoryBytes)}</span>
@@ -58,24 +80,16 @@ export default function ReliefModal() {
               </div>
               <div className="space-y-1">
                 {leftAlone.map((a, i) => (
-                  <div className="between sub py-0.5 gap-3" key={i}>
+                  <div className="between sub py-0.5 !gap-3" key={i}>
                     <span className="truncate">{a.name}</span>
-                    <span className="muted shrink-0">{a.reason}</span>
+                    <span className="muted shrink-0">
+                      {a.reason ? a.reason.charAt(0).toUpperCase() + a.reason.slice(1) : ''}
+                    </span>
                   </div>
                 ))}
               </div>
             </div>
           )}
-          <footer>
-            <button onClick={dismiss}>Cancel</button>
-            <button
-              className="primary"
-              disabled={!chosenIDs.length}
-              onClick={() => glade.call('relief.perform')}
-            >
-              Free Up Memory
-            </button>
-          </footer>
         </>
       ) : result ? (
         <>
@@ -89,9 +103,6 @@ export default function ReliefModal() {
               <small>{a.detail || a.outcome}</small>
             </div>
           ))}
-          <footer>
-            <button onClick={dismiss}>Done</button>
-          </footer>
         </>
       ) : (
         <>

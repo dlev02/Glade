@@ -1,32 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, ShieldCheck } from 'lucide-react'
-import { glade, useGlade } from '../../bridge/client'
-import type { AssistantRunDTO } from '../../bridge/types'
-import { number, time } from '../../utils/format'
+import { glade, useGlade, useGladeSelector } from '../../bridge/client'
+import type { AssistantRunSummaryDTO } from '../../bridge/types'
+import { number, shortDate, time } from '../../utils/format'
 
 export function runDate(date: string) {
-  return (
-    new Date(date).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }) +
-    ' · ' +
-    time(date)
-  )
+  return shortDate.format(new Date(date)) + ' · ' + time(date)
 }
 
 export default function AssistantInspector() {
-  const {
-    state: { assistant },
-    open,
-  } = useGlade()
-  const [runs, setRuns] = useState<AssistantRunDTO[]>()
+  const { open } = useGlade([])
+  const status = useGladeSelector(s => s.assistant.state.status)
+  const previous = useRef(status)
+  const [revision, refresh] = useState(0)
+  useEffect(() => {
+    if (previous.current === 'thinking' && (status === 'idle' || status === 'failed')) {
+      refresh(value => value + 1)
+    }
+    previous.current = status
+  }, [status])
+  const [runs, setRuns] = useState<AssistantRunSummaryDTO[]>()
   const [problem, setProblem] = useState('')
   useEffect(() => {
     let active = true
     glade
-      .call('assistant.loadRuns')
+      .call('assistant.listRuns')
       .then((result) => {
         if (!active) return
         setProblem('')
@@ -38,7 +36,7 @@ export default function AssistantInspector() {
     return () => {
       active = false
     }
-  }, [assistant.messages.length, assistant.state.status])
+  }, [revision])
   return (
     <>
       <div className="row sub mb-6">

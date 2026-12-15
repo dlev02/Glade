@@ -1,17 +1,33 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { glade, useGlade } from '../bridge/client'
-import type { AssistantRunDTO } from '../bridge/types'
+import type { AssistantRunDTO, AssistantRunSummaryDTO } from '../bridge/types'
 import { Modal, Segmented } from '../components/UI'
 import { runDate } from '../screens/assistant/AssistantInspector'
 import { number } from '../utils/format'
 
 export default function RunDetailModal() {
-  const { payload, close } = useGlade()
-  const run = payload as AssistantRunDTO
+  const { payload, close } = useGlade([])
+  const run = payload as AssistantRunSummaryDTO | AssistantRunDTO
+  const [loaded, setLoaded] = useState<AssistantRunDTO>()
+  const [problem, setProblem] = useState('')
+  const details = 'prompt' in run ? run : loaded?.id === run.id ? loaded : undefined
+  useEffect(() => {
+    if ('prompt' in run) return
+    let active = true
+    setProblem('')
+    glade.call('assistant.getRun', { id: run.id }).then(({ run }) => {
+      if (!active) return
+      if (run) setLoaded(run)
+      else setProblem('This request is no longer available.')
+    }).catch(error => {
+      if (active) setProblem(error.message)
+    })
+    return () => { active = false }
+  }, [run])
   const [part, setPart] = useState('Prompt')
   const [copied, setCopied] = useState('')
-  const text = part === 'Prompt' ? run.prompt : part === 'System' ? run.system : run.reply
+  const text = part === 'Prompt' ? details?.prompt : part === 'System' ? details?.system : details?.reply
   const figures = [
     run.providerName,
     run.model,
@@ -22,7 +38,7 @@ export default function RunDetailModal() {
     run.proactive && 'Started by Glade',
   ]
   return (
-    <Modal title="What was sent" close={close} width={760}>
+    <Modal title="What Was Sent" close={close} width={760}>
       <div className="between">
         <h3 className="first-letter:uppercase">{run.purpose}</h3>
         <small>{runDate(run.date)}</small>
@@ -77,7 +93,7 @@ export default function RunDetailModal() {
         key={part}
         className="mt-3 select-text whitespace-pre-wrap wrap-anywhere bg-(--bg-canvas) rounded-xl border border-(--border-subtle) p-4 h-[48vh] overflow-auto text-xs leading-relaxed"
       >
-        {text || '—'}
+        {details ? text || '—' : problem || 'Loading…'}
       </pre>
     </Modal>
   )

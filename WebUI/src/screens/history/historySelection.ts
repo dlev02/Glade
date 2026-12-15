@@ -20,11 +20,12 @@ function subscribe(listener: () => void) {
 }
 
 export function useHistorySelection() {
-  const { state } = useGlade()
+  const { state } = useGlade(['receipts'])
   const id = useSyncExternalStore(subscribe, () => sessionStorage.getItem(receiptKey))
   const receipts = useMemo(() => state.receipts
     .filter(receipt => !receipt.dryRun)
     .sort((first, second) => Date.parse(second.date) - Date.parse(first.date)), [state.receipts])
-  const selected = receipts.find(receipt => receipt.id === id) ?? receipts[0]
+  const byId = useMemo(() => new Map(receipts.map(receipt => [receipt.id, receipt])), [receipts])
+  const selected = (id && byId.get(id)) || receipts[0]
   return { receipts, selected }
 }

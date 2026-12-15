@@ -80,6 +80,37 @@ final class GladeWebView: WKWebView {
     bridge.syncAppearance()
   }
 
+  override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+    super.willOpenMenu(menu, with: event)
+    let suppressed: Set<String> = {
+      var ids: Set<String> = [
+        "WKMenuItemIdentifierReload",
+        "WKMenuItemIdentifierGoBack",
+        "WKMenuItemIdentifierGoForward",
+        "WKMenuItemIdentifierOpenLinkInNewWindow",
+        "WKMenuItemIdentifierDownloadLinkedFile",
+        "WKMenuItemIdentifierDownloadImage",
+      ]
+      #if !DEBUG
+      ids.insert("WKMenuItemIdentifierInspectElement")
+      #endif
+      return ids
+    }()
+    menu.items.removeAll { item in
+      guard let raw = item.identifier?.rawValue else { return false }
+      return suppressed.contains(raw)
+    }
+    while menu.items.first?.isSeparatorItem == true { menu.removeItem(at: 0) }
+    while menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
+    var index = menu.items.count - 1
+    while index > 0 {
+      if menu.items[index].isSeparatorItem && menu.items[index - 1].isSeparatorItem {
+        menu.removeItem(at: index)
+      }
+      index -= 1
+    }
+  }
+
   private static let visibilityChanges = [
     NSWindow.didMiniaturizeNotification,
     NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification,

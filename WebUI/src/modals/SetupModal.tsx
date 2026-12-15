@@ -28,30 +28,36 @@ export default function SetupModal() {
     close()
   }
   return (
-    <Modal width={560} title="Set Up Glade" close={finish}>
-      <div className="relative">
+    <Modal
+      width={560}
+      title="Set Up Glade"
+      close={finish}
+      headerExtra={
         <img
           alt=""
           src="glade-app://icon?app=glade&size=128"
-          className="absolute right-11 -top-[51px] size-10"
+          className="ml-auto mr-1 size-8"
         />
-        <Group title="Access">
-          <DiskAccess setup />
-          <Notifications setup />
-          <Row label="Connect an AI" detail={summary}>
-            <RefreshProviders label="Check Again" />
-          </Row>
-        </Group>
-        <Group title="Optional" detail={integration.problem}>
-          <LoginRow integration={integration} setup />
-          <CommandLine integration={integration} setup />
-        </Group>
-      </div>
-      <footer>
-        <button className="primary" onClick={finish}>
-          Done
-        </button>
-      </footer>
+      }
+      footer={
+        <footer>
+          <button className="primary" onClick={finish}>
+            Done
+          </button>
+        </footer>
+      }
+    >
+      <Group title="Access">
+        <DiskAccess setup />
+        <Notifications setup />
+        <Row label="Connect an AI" detail={summary}>
+          <RefreshProviders label="Check Again" />
+        </Row>
+      </Group>
+      <Group title="Optional" detail={integration.problem}>
+        <LoginRow integration={integration} setup />
+        <CommandLine integration={integration} setup />
+      </Group>
     </Modal>
   )
 }

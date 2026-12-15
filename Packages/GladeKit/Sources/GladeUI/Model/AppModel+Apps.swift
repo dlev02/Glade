@@ -13,13 +13,6 @@ extension AppModel {
     Log.info(.app, "Opened the uninstaller for \(finding.title)")
     NSWorkspace.shared.open(URL(fileURLWithPath: path))
   }
-
-  /// Selects an item in Finder, where an app the system account owns can be moved to
-  /// the Trash with the person’s password.
-  public func showInFinder(_ path: String) {
-    guard !isDemo else { return }
-    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-  }
 }
 
 extension AppModel {

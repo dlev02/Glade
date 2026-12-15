@@ -25,6 +25,16 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     .gladeOpenSettings: "openSettings", .gladeReportProblem: "openReport", .gladeRevealFinding: "revealFinding",
     .gladeToggleInspector: "toggleInspector", .gladeToggleSidebar: "toggleSidebar",
   ]
+  private static let immediateFlushMethods: Set<String> = [
+    "nav.setSection",
+    "storage.setSelected", "storage.setLevel", "storage.resetSelection", "storage.focusClean", "storage.endCleanFocus",
+    "relief.open", "relief.setChosen", "relief.dismiss",
+    "settings.updateAppearance", "settings.updateConfig", "settings.addNote", "settings.removeNote", "settings.finishSetup",
+    "assistant.clearConversation", "assistant.openConversation", "assistant.renameConversation",
+    "assistant.setPinned", "assistant.setUnread", "assistant.deleteConversation", "assistant.deleteConversations",
+    "assistant.setProposalTicked", "assistant.declineAction",
+    "network.dismissSetup",
+  ]
 
   init(model: AppModel, updater: UpdaterHooks, snapshot: String? = nil) {
     self.model = model
@@ -201,18 +211,28 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
       try? await Task.sleep(for: .milliseconds(100))
       guard let self else { return }
       self.pending = nil
-      guard !Task.isCancelled, self.receivesUpdates, self.ready else { return }
-      self.updateWatchers()
-      var nextSent = self.sent
-      let patch = self.nextPatch(into: &nextSent)
-      let generation = self.observation
-      guard !patch.isEmpty else {
-        self.sent = nextSent
-        return
-      }
-      let event: Fields = ["type": "patch", "payload": patch]
+      guard !Task.isCancelled else { return }
+      self.flushNow()
+    }
+  }
+
+  func flushNow() {
+    pending?.cancel()
+    pending = nil
+    guard ready, receivesUpdates else { return }
+    updateWatchers()
+    var nextSent = sent
+    let patch = nextPatch(into: &nextSent)
+    let generation = observation
+    guard !patch.isEmpty else {
+      sent = nextSent
+      return
+    }
+    let event: Fields = ["type": "patch", "payload": patch]
+    Task { [weak self] in
       do {
         let raw = try await Task.detached(priority: .userInitiated) { try Self.encodeJSON(event) }.value
+        guard let self else { return }
         guard self.observation == generation, self.receivesUpdates, self.ready else {
           if self.receivesUpdates, self.ready, self.observation != generation { self.schedule() }
           return
@@ -254,8 +274,8 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     }
   }
 
-  nonisolated private static func encodeJSON(_ event: Fields) throws -> String {
-    String(decoding: try encode(event), as: UTF8.self)
+  nonisolated private static func encodeJSON(_ value: any WireValue) throws -> String {
+    String(decoding: try encode(value), as: UTF8.self)
   }
 
   nonisolated private static func encode(_ value: any WireValue) throws -> Data {
@@ -281,14 +301,16 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
         } else {
           data = try await run(method, params)
         }
-        let result = try JSONSerialization.jsonObject(with: Self.encode(data))
-        replyHandler(["ok": true, "data": result], nil)
+        let raw = try await Task.detached(priority: .userInitiated) { try Self.encodeJSON(data) }.value
+        replyHandler(["ok": true, "raw": raw], nil)
         if method == "app.ready" {
           ready = true
           if model.isDemo { schedule() }
           if snapshotName == "settings-report" { dispatch(["type": "command", "name": "openReport"]) }
           for event in queuedCommands { dispatch(event) }
           queuedCommands.removeAll()
+        } else if Self.immediateFlushMethods.contains(method) {
+          flushNow()
         }
       } catch {
         Log.warning(.app, "Window request failed (\((error as NSError).code))")

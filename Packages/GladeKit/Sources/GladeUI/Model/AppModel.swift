@@ -90,9 +90,16 @@ public final class AppModel {
     didSet {
       guard config != oldValue else { return }
       configRevision += 1
-      selectionRevision += 1
+      if config.level != oldValue.level || config.trashEverything != oldValue.trashEverything ||
+         config.alwaysClear != oldValue.alwaysClear || config.protectedPaths != oldValue.protectedPaths ||
+         config.unlockedZones != oldValue.unlockedZones {
+        selectionRevision += 1
+      }
       // Sample data never writes the person’s own settings.
-      if !isDemo { ConfigStore.save(config) }
+      if !isDemo {
+        let nextConfig = config
+        Task { await PersistenceWriter.shared.saveConfig(nextConfig) }
+      }
       if config.level != oldValue.level || config.trashEverything != oldValue.trashEverything { rebuildPlan() }
       let automation = config.automation
       Task { await monitor.update(automation) }
@@ -160,6 +167,8 @@ public final class AppModel {
   @ObservationIgnored let networkWork = NetworkWork()
   /// Bumped when the Assistant’s notes change, so lists of them redraw.
   var notesRevision = 0
+  @ObservationIgnored var cachedNotes: [AssistantNote] = []
+  @ObservationIgnored var notesLoaded = false
 
   // MARK: Free Up Memory
 
@@ -191,6 +200,7 @@ public final class AppModel {
   public private(set) var plan: CleanPlan? {
     didSet {
       planItems = Dictionary((plan?.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      planRevision += 1
       selectionRevision += 1
     }
   }
@@ -222,12 +232,15 @@ public final class AppModel {
   var selectionRevision = 0
   @ObservationIgnored var configRevision = 0
   @ObservationIgnored var scanRevision = 0
+  @ObservationIgnored var planRevision = 0
+  @ObservationIgnored var usageRevision = 0
   @ObservationIgnored var receiptsRevision = 0
   @ObservationIgnored var snapshotRevision = 0
   @ObservationIgnored var appsRevision = 0
   @ObservationIgnored var scanProgressRevision = 0
   @ObservationIgnored var assistantRevision = 0
   @ObservationIgnored private var cachedSelection: (revision: Int, summary: SelectionSummary)?
+  @ObservationIgnored private var cachedSegmentTotals: (revision: Int, totals: SegmentTotals)?
 
   // MARK: Disk usage
 
@@ -237,7 +250,13 @@ public final class AppModel {
   }
 
   /// What the whole disk holds, folder by folder, from the last time it was measured.
-  public internal(set) var usage: DiskUsage?
+  public internal(set) var usage: DiskUsage? {
+    didSet { usageRevision += 1 }
+  }
+  /// Total size of macOS's own APFS volumes (System, Preboot, Recovery, VM) before a full disk walk runs.
+  public internal(set) var systemVolumesBytes: Int64 = 0 {
+    didSet { usageRevision += 1 }
+  }
   public internal(set) var usageState: UsageState = .idle
   /// The places measured so far, while a measurement runs.
   public internal(set) var usagePartial: [UsageNode] = []
@@ -396,12 +415,28 @@ public final class AppModel {
       NSWorkspace.shared.open(Self.link(forNotification: kind))
     }
     Log.info(.app, "\(Brand.name) \(Brand.version) (\(Brand.build)) started; Full Disk Access \(hasFullDiskAccess ? "on" : "off")")
-    if let last = ScanEngine.loadLast(), Date().timeIntervalSince(last.finished) < Cleaner.maximumScanAge {
-      scan = last
-      rebuildPlan()
+    Task { [weak self] in
+      let loaded = await Task.detached(priority: .userInitiated) {
+        (ScanEngine.loadLast(), Cleaner.receipts(), DiskUsageMeter.loadLast())
+      }.value
+      guard let self else { return }
+      if self.scan == nil, let last = loaded.0, Date().timeIntervalSince(last.finished) < Cleaner.maximumScanAge {
+        self.scan = last
+        self.rebuildPlan()
+      }
+      if self.receipts.isEmpty {
+        self.receipts = loaded.1
+      }
+      if let savedUsage = loaded.2 {
+        if self.usage == nil { self.usage = savedUsage }
+      } else if self.usage == nil {
+        let volumes = await DiskUsageMeter.systemVolumes()
+        let total = volumes.reduce(Int64(0)) { $0 + $1.bytes }
+        if self.usage == nil, total > 0 { self.systemVolumesBytes = total }
+      }
     }
-    receipts = Cleaner.receipts()
-    Task { await loadConversations() }
+    Task { [weak self] in await self?.loadConversations() }
+    Task { [weak self] in await self?.loadNotes() }
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { note in
@@ -458,8 +493,8 @@ public final class AppModel {
     if detailWatchers > 0, tick % 2 == 0 || apps.isEmpty {
       await refreshApps()
     }
-    await sampleBattery()
-    await sampleNetwork()
+    Task { [weak self] in await self?.sampleBattery() }
+    Task { [weak self] in await self?.sampleNetwork() }
     for alert in await monitor.ingest(reading) {
       alerts.insert(alert, at: 0)
       if alerts.count > 20 { alerts.removeLast() }
@@ -559,7 +594,7 @@ public final class AppModel {
       if alert.kind == .lowStorage {
         if scan == nil || Date().timeIntervalSince(scan?.finished ?? .distantPast) > 6 * 3600 {
           let fresh = await ScanEngine.run(config: config)
-          ScanEngine.save(fresh)
+          Task { await PersistenceWriter.shared.saveScan(fresh) }
           scan = fresh
           rebuildPlan()
         }
@@ -597,16 +632,17 @@ public final class AppModel {
   /// The Careful clean, run unattended because the person switched that on.
   private func automaticClean() async -> Int64? {
     let result = await ScanEngine.run(config: config)
-    ScanEngine.save(result)
+    Task { await PersistenceWriter.shared.saveScan(result) }
     let ids = Planner.plan(scan: result, level: .careful, config: config).selectedIDs
     guard !ids.isEmpty, let receipt = try? await Cleaner.clean(
       ids: ids, from: result, config: config,
       options: CleanOptions(dryRun: false, initiator: .automation(rule: "low storage"))
     ) else { return nil }
-    scan = result.removing(receipt)
-    if let scan { ScanEngine.save(scan) }
+    let remaining = result.removing(receipt)
+    scan = remaining
+    Task { await PersistenceWriter.shared.saveScan(remaining) }
     rebuildPlan()
-    receipts = Cleaner.receipts()
+    receipts = await Task.detached(priority: .utility) { Cleaner.receipts() }.value
     return receipt.freedBytes
   }
 
@@ -638,7 +674,7 @@ public final class AppModel {
       }
       guard let self else { return }
       if !cancel.isCancelled {
-        ScanEngine.save(result)
+        Task { await PersistenceWriter.shared.saveScan(result) }
         self.scan = result
         self.overrides = [:]
         self.advice = nil
@@ -702,7 +738,12 @@ public final class AppModel {
   }
 
   public func setSelected(_ ids: [String], _ selected: Bool) {
-    for id in ids { setSelected(id, selected) }
+    var next = overrides
+    for id in ids {
+      guard let finding = findingsByID[id], !(selected && finding.isBlocked) else { continue }
+      next[id] = selected
+    }
+    if next != overrides { overrides = next }
   }
 
   /// Makes the next clean about these findings only, for freeing the rows picked in
@@ -724,6 +765,15 @@ public final class AppModel {
   public var hasManualChoices: Bool { !overrides.isEmpty }
 
   public var selectedIDs: [String] { selection.ids }
+
+  /// Every ticked finding regardless of clean focus, sorted for stable wire diffs.
+  var tickedIDs: [String] {
+    if cleanFocus == nil { return selection.ids.sorted() }
+    return (scan?.findings.filter { isSelected($0.id) }.map(\.id) ?? []).sorted()
+  }
+
+  /// Findings whose selection was set by hand, sorted for stable wire diffs.
+  var overrideIDs: [String] { overrides.keys.sorted() }
 
   /// What a clean of the selection works through, biggest first: each finding once,
   /// leaving out any inside another selected one (it goes with it). Every count of
@@ -777,12 +827,12 @@ public final class AppModel {
         }
       }
       let remaining = scan.removing(receipt)
-      ScanEngine.save(remaining)
+      Task { await PersistenceWriter.shared.saveScan(remaining) }
       self.scan = remaining
       // A clean of picked rows leaves the ticks on everything else as they were.
       if cleanFocus == nil { overrides = [:] }
       rebuildPlan()
-      receipts = Cleaner.receipts()
+      receipts = await Task.detached(priority: .utility) { Cleaner.receipts() }.value
       cleanState = .finished(receiptID: receipt.id)
     } catch {
       cleanState = .failed(error.localizedDescription)
@@ -799,10 +849,10 @@ public final class AppModel {
         ids: ids, from: scan, config: config, options: CleanOptions(dryRun: false, initiator: .assistant(provider: provider))
       )
       let remaining = scan.removing(receipt)
-      ScanEngine.save(remaining)
+      Task { await PersistenceWriter.shared.saveScan(remaining) }
       self.scan = remaining
       rebuildPlan()
-      receipts = Cleaner.receipts()
+      receipts = await Task.detached(priority: .utility) { Cleaner.receipts() }.value
       Log.info(.agent, "The Assistant’s clean removed \(receipt.entries.filter { $0.outcome.freedSpace }.count) of \(ids.count) items")
       return receipt
     } catch {
@@ -911,9 +961,15 @@ public final class AppModel {
     }
     let lowered = text.lowercased()
     // Little Snitch questions get a review of the imported rules.
-    if lowered.contains("little snitch"), network.littleSnitch != nil || LittleSnitchRules.load() != nil {
-      await reviewLittleSnitch(goal: text, asked: true)
-      return
+    if lowered.contains("little snitch") {
+      var hasRules = network.littleSnitch != nil
+      if !hasRules {
+        hasRules = await Task.detached(priority: .utility) { LittleSnitchRules.load() != nil }.value
+      }
+      if hasRules {
+        await reviewLittleSnitch(goal: text, asked: true)
+        return
+      }
     }
     // Whole words only, and never a pasted file's name: "CleanShot" isn't "clean".
     if QuestionTopic.wantsSpace(text), scan != nil {
@@ -938,9 +994,16 @@ public final class AppModel {
     await refreshApps()
     await refreshBatteryForAssistant()
     let networkBrief = await networkForAssistant(text, earlier: earlier)
+    let netHistory: NetworkHistory? = if networkBrief == nil {
+      nil
+    } else if network.history.since != nil {
+      network.history
+    } else {
+      await Task.detached(priority: .utility) { NetworkHistoryStore.load() }.value
+    }
     let description = MacDescription.build(
       snapshot: snapshot, apps: apps, context: context, suggestions: suggestions, scan: scan, plan: plan,
-      battery: batteryBrief, network: networkBrief, networkHistory: networkBrief == nil ? nil : NetworkHistoryStore.load()
+      battery: batteryBrief, network: networkBrief, networkHistory: netHistory
     )
     let offered = await offeredActions(for: text)
     do {
@@ -1053,25 +1116,138 @@ public final class AppModel {
 
   // MARK: Derived values for display
 
-  /// The disk drawn as a bar: reclaimable space by family, then everything else.
-  public var storageSegments: [BarSegment] {
-    guard let volume = snapshot?.disk ?? scan?.volume else { return [] }
-    var segments: [BarSegment] = []
-    var reclaimable: Int64 = 0
+  private struct SegmentTotals {
+    var familyTotals: [CategoryFamily: Int64] = [:]
+    var installedAppBundles: Int64 = 0
+    var homeAppBundles: Int64 = 0
+    var reclaimableUnderHome: Int64 = 0
+    var reclaimableUnderSystem: Int64 = 0
+    var simRuntimeBytes: Int64 = 0
+  }
+
+  private var segmentTotals: SegmentTotals {
+    if let cachedSegmentTotals, cachedSegmentTotals.revision == scanRevision {
+      return cachedSegmentTotals.totals
+    }
+    var totals = SegmentTotals()
     if let scan {
-      var totals: [CategoryFamily: Int64] = [:]
-      for finding in scan.findings where finding.within == nil && finding.category.countsAsReclaimable {
-        totals[finding.category.family, default: 0] += finding.bytes
-      }
-      for family in CategoryFamily.allCases {
-        let bytes = totals[family] ?? 0
-        guard bytes > 0 else { continue }
-        reclaimable += bytes
-        segments.append(BarSegment(id: family.rawValue, title: family.title, bytes: bytes, color: family.color))
+      let home = Protection.clean(NSHomeDirectory())
+      let homePrefix = home + "/"
+      let homeApps = home + "/Applications"
+      let homeAppsPrefix = homeApps + "/"
+      let systemPrefixes = ["/private", "/Library", "/opt", "/usr"]
+      for finding in scan.findings where finding.within == nil {
+        if finding.category == .installedApps {
+          let bundle = finding.app?.bundleBytes ?? 0
+          totals.installedAppBundles += bundle
+          if let raw = finding.app?.bundlePath ?? finding.paths.first {
+            let path = Protection.clean(raw)
+            if path == homeApps || path.hasPrefix(homeAppsPrefix) {
+              totals.homeAppBundles += bundle
+            }
+          }
+          continue
+        }
+        guard finding.category.countsAsReclaimable else { continue }
+        totals.familyTotals[finding.category.family, default: 0] += finding.bytes
+        if case .simulatorRuntime = finding.method {
+          totals.simRuntimeBytes += finding.bytes
+        } else if finding.ruleID == "sim.runtime" {
+          totals.simRuntimeBytes += finding.bytes
+        }
+        if let first = finding.paths.first {
+          let path = Protection.clean(first)
+          if path == home || path.hasPrefix(homePrefix) {
+            totals.reclaimableUnderHome += finding.bytes
+          } else if systemPrefixes.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            totals.reclaimableUnderSystem += finding.bytes
+          }
+        }
       }
     }
-    let other = max(0, volume.usedBytes - reclaimable)
-    segments.append(BarSegment(id: "other", title: scan == nil ? "Used" : "Everything Else", bytes: other, color: Color.primary.opacity(0.16)))
+    cachedSegmentTotals = (scanRevision, totals)
+    return totals
+  }
+
+  /// The disk drawn as a bar: reclaimable space by family, installed apps, macOS,
+  /// personal files, and whatever remains.
+  public var storageSegments: [BarSegment] {
+    guard let volume = snapshot?.disk ?? scan?.volume else { return [] }
+    let totals = segmentTotals
+    let home = Protection.clean(NSHomeDirectory())
+    let dataRoot = "/System/Volumes/Data"
+
+    var homeAreaBytes: Int64 = 0
+    var applicationsAreaBytes: Int64 = 0
+    var macosAreaBytes: Int64 = 0
+    if let usage {
+      for area in usage.areas {
+        let key = area.path.map(Protection.clean) ?? area.id
+        if key == home {
+          homeAreaBytes += area.bytes
+        } else if key == "/Applications" || key == dataRoot + "/Applications" {
+          applicationsAreaBytes += area.bytes
+        } else if area.id == "volume:macos" || area.id == "sample:macOS" ||
+                  area.id == "volume:swap" || area.id == "sample:Memory Swap" ||
+                  key == "/private" || key == dataRoot + "/private" || area.id == "sample:System Data" ||
+                  key == "/Library" || key == dataRoot + "/Library" || area.id == "sample:Library (Shared by All Accounts)" ||
+                  key == "/opt" || key == dataRoot + "/opt" ||
+                  key == "/usr" || key == dataRoot + "/usr" ||
+                  key == "/usr/local" || key == dataRoot + "/usr/local" ||
+                  area.id == "small" {
+          macosAreaBytes += area.bytes
+        } else if key == dataRoot + "/System" || area.id == "sample:macOS Downloads & Assets" {
+          macosAreaBytes += max(0, area.bytes - totals.simRuntimeBytes)
+        }
+      }
+    }
+
+    let rawInstalledApps = scan != nil ? totals.installedAppBundles : applicationsAreaBytes
+    let rawMacOS = usage != nil ? max(0, macosAreaBytes - totals.reclaimableUnderSystem) : systemVolumesBytes
+    let rawPersonal = usage != nil ? max(0, homeAreaBytes - totals.reclaimableUnderHome - totals.homeAppBundles) : 0
+
+    var reclaimable: Int64 = 0
+    for family in CategoryFamily.allCases {
+      reclaimable += totals.familyTotals[family] ?? 0
+    }
+    var remaining = max(0, volume.usedBytes - reclaimable)
+    let installedApps = min(rawInstalledApps, remaining)
+    remaining -= installedApps
+    let macos = min(rawMacOS, remaining)
+    remaining -= macos
+    let personal = min(rawPersonal, remaining)
+    remaining -= personal
+
+    var segments: [BarSegment] = []
+    for family in CategoryFamily.allCases {
+      let bytes = totals.familyTotals[family] ?? 0
+      guard bytes > 0 else { continue }
+      let title: String = switch family {
+      case .apps where installedApps > 0: "App Caches"
+      case .system where macos > 0: "Temp & Logs"
+      default: family.title
+      }
+      segments.append(BarSegment(id: family.rawValue, title: title, bytes: bytes, color: family.color))
+    }
+    if installedApps > 0 {
+      segments.append(BarSegment(id: "installedApps", title: "Installed Apps", bytes: installedApps, color: Color(nsColor: .systemIndigo)))
+    }
+    if macos > 0 {
+      segments.append(BarSegment(id: "macos", title: usage != nil ? "macOS & System" : "macOS", bytes: macos, color: Color(nsColor: .systemGray)))
+    }
+    if personal > 0 {
+      segments.append(BarSegment(id: "personal", title: "Home & App Data", bytes: personal, color: Color(nsColor: .systemCyan)))
+    }
+    if remaining > 0 || segments.isEmpty {
+      let otherTitle: String = if scan == nil && usage == nil {
+        "Used"
+      } else if usage != nil {
+        hasFullDiskAccess ? "Protected & Other" : "Protected & Unmeasured"
+      } else {
+        "Everything Else"
+      }
+      segments.append(BarSegment(id: "other", title: otherTitle, bytes: remaining, color: Color.primary.opacity(0.16)))
+    }
     return segments
   }
 

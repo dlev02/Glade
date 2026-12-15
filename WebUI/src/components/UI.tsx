@@ -102,6 +102,9 @@ export function Select<T extends string>({
     setPos({ left, top, minWidth: Math.max(rect.width, 150) })
   }, [open, align, direction, options.length])
 
+  const stateRef = useRef({ highlight, options, value, onChange })
+  stateRef.current = { highlight, options, value, onChange }
+
   useEffect(() => {
     if (!open) return
     function dismiss(e: Event) {
@@ -114,6 +117,7 @@ export function Select<T extends string>({
       setOpen(false)
     }
     function onKey(e: KeyboardEvent) {
+      const { highlight: idx, options: opts, value: current, onChange: commit } = stateRef.current
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -121,15 +125,15 @@ export function Select<T extends string>({
         triggerRef.current?.focus()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
-        setHighlight((i) => (i + 1) % Math.max(1, options.length))
+        setHighlight((i) => (i + 1) % Math.max(1, opts.length))
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
-        setHighlight((i) => (i - 1 + options.length) % Math.max(1, options.length))
+        setHighlight((i) => (i - 1 + opts.length) % Math.max(1, opts.length))
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
-        const picked = options[highlight]
+        const picked = opts[idx]
         setOpen(false)
-        if (picked && picked.value !== value) onChange(picked.value)
+        if (picked && picked.value !== current) commit(picked.value)
         triggerRef.current?.focus()
       }
     }
@@ -143,7 +147,7 @@ export function Select<T extends string>({
       window.removeEventListener('resize', dismiss)
       document.removeEventListener('keydown', onKey, true)
     }
-  }, [open, highlight, options, value, onChange])
+  }, [open])
 
   return (
     <>
@@ -204,6 +208,7 @@ export function Modal({
   title,
   close,
   children,
+  footer,
   width = 510,
   headerExtra,
   flush = false,
@@ -211,6 +216,7 @@ export function Modal({
   title: string
   close: () => void
   children: ReactNode
+  footer?: ReactNode
   width?: number
   headerExtra?: ReactNode
   flush?: boolean
@@ -246,7 +252,14 @@ export function Modal({
             <X />
           </button>
         </header>
-        {children}
+        {flush ? (
+          children
+        ) : (
+          <>
+            <div className="modal-body">{children}</div>
+            {footer}
+          </>
+        )}
       </div>
     </dialog>
   )

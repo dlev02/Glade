@@ -1,76 +1,84 @@
+import { memo, useMemo } from 'react'
 import { Battery, Cpu, Box, MemoryStick, HardDrive, ShieldAlert, ArrowUpRight, Wind } from 'lucide-react'
-import { glade, useGlade } from '../../bridge/client'
+import { glade, useGlade, useGladeSelector } from '../../bridge/client'
 import { bytes, number, percent } from '../../utils/format'
 import { Segmented, ProgressBar } from '../../components/UI'
 import { Chart } from '../../components/Chart'
 import StorageBar from '../../components/StorageBar'
 import Suggestions from '../../components/Suggestions'
 export function useMetrics() {
-  const { state: s } = useGlade(),
+  const { state: s } = useGlade(['apps', 'history', 'snapshot', 'battery', 'batteryTitle']),
     x = s.snapshot
-  const top = (key: 'memoryBytes' | 'cpuPercent' | 'gpuPercent') => {
-    const a = s.apps.reduce<(typeof s.apps)[number] | undefined>(
-      (a, b) => ((a?.[key] ?? 0) < (b[key] ?? 0) ? b : a),
-      undefined,
-    )
-    return a
-      ? a.name + ' · ' + (key === 'memoryBytes' ? bytes(a[key]) : percent(a[key]))
-      : 'No active apps'
-  }
-  const r = s.battery.status?.reading
-  return [
-    {
-      name: 'Memory',
-      Icon: MemoryStick,
-      colour: 'var(--blue)',
-      value: bytes(x?.memory.usedBytes),
-      caption: 'of ' + bytes(x?.memory.totalBytes) + ' · ' + (x?.memory.pressureTitle ?? '—'),
-      values: s.history.map((p) => p.memoryPercent),
-      foot: top('memoryBytes'),
-    },
-    {
-      name: 'Processor',
-      Icon: Cpu,
-      colour: 'var(--warning)',
-      value: percent(x?.cpu.totalPercent),
-      caption: (x?.cpu.logicalCores ?? '—') + ' cores',
-      values: s.history.map((p) => p.cpuPercent),
-      foot: top('cpuPercent'),
-    },
-    {
-      name: 'Graphics',
-      Icon: Box,
-      colour: 'var(--violet)',
-      value: percent(x?.gpu?.utilizationPercent),
-      caption: x?.gpu?.name ?? 'Graphics processor',
-      values: s.history.map((p) => p.gpuPercent),
-      foot: top('gpuPercent'),
-    },
-    {
-      name: s.batteryTitle,
-      Icon: Battery,
-      colour: 'var(--good)',
-      value: s.battery.hasBattery
-        ? percent(r?.percent ?? x?.power.batteryPercent)
-        : number(r?.systemWatts) + ' W',
-      caption:
-        r?.state === 'charging' || x?.power.isCharging
-          ? 'Charging'
-          : r?.state === 'onBattery' || x?.power.onBattery
-            ? 'On battery'
-            : 'Power adapter',
-      values: s.battery.history.samples
-        .slice(-60)
-        .map((p) => (s.battery.hasBattery ? p.percent : (p.systemWatts ?? 0))),
-      foot: s.battery.status?.sentence ?? 'Power usage',
-    },
-  ]
+  return useMemo(() => {
+    const top = (key: 'memoryBytes' | 'cpuPercent' | 'gpuPercent') => {
+      const a = s.apps.reduce<(typeof s.apps)[number] | undefined>(
+        (a, b) => ((a?.[key] ?? 0) < (b[key] ?? 0) ? b : a),
+        undefined,
+      )
+      return a
+        ? a.name + ' · ' + (key === 'memoryBytes' ? bytes(a[key]) : percent(a[key]))
+        : 'No active apps'
+    }
+    const r = s.battery.status?.reading
+    return [
+      {
+        name: 'Memory',
+        Icon: MemoryStick,
+        colour: 'var(--blue)',
+        value: bytes(x?.memory.usedBytes),
+        caption:
+          'of ' +
+          bytes(x?.memory.totalBytes) +
+          ' · ' +
+          (x?.memory.pressure === 'warning' ? 'Pressure' : (x?.memory.pressureTitle ?? '—')),
+        values: s.history.map((p) => p.memoryPercent),
+        foot: top('memoryBytes'),
+      },
+      {
+        name: 'Processor',
+        Icon: Cpu,
+        colour: 'var(--warning)',
+        value: percent(x?.cpu.totalPercent),
+        caption: (x?.cpu.logicalCores ?? '—') + ' cores',
+        values: s.history.map((p) => p.cpuPercent),
+        foot: top('cpuPercent'),
+      },
+      {
+        name: 'Graphics',
+        Icon: Box,
+        colour: 'var(--violet)',
+        value: percent(x?.gpu?.utilizationPercent),
+        caption: x?.gpu?.name ?? 'Graphics processor',
+        values: s.history.map((p) => p.gpuPercent),
+        foot: top('gpuPercent'),
+      },
+      {
+        name: s.batteryTitle,
+        Icon: Battery,
+        colour: 'var(--good)',
+        value: s.battery.hasBattery
+          ? percent(r?.percent ?? x?.power.batteryPercent)
+          : number(r?.systemWatts) + ' W',
+        caption:
+          r?.state === 'charging' || x?.power.isCharging
+            ? 'Charging'
+            : r?.state === 'onBattery' || x?.power.onBattery
+              ? 'On battery'
+              : 'Power adapter',
+        values: s.battery.history.samples
+          .slice(-60)
+          .map((p) => (s.battery.hasBattery ? p.percent : (p.systemWatts ?? 0))),
+        foot: s.battery.status?.sentence ?? 'Power usage',
+      },
+    ]
+  }, [x, s.apps, s.history, s.battery, s.batteryTitle])
 }
 export default function OverviewScreen() {
-  const { state: s, navigate, open } = useGlade()
-  const metrics = useMetrics(),
-    d = s.snapshot?.disk,
-    scan = s.scanState
+  const { state: s, navigate, open } = useGlade(['permissions', 'scanState', 'scan', 'cleanSelection', 'config'])
+  const d = useGladeSelector(s => s.snapshot?.disk, (a, b) =>
+    a?.name === b?.name && a?.totalBytes === b?.totalBytes &&
+    a?.availableBytes === b?.availableBytes && a?.usedBytes === b?.usedBytes)
+  const scan = s.scanState
   return (
     <div className="stack">
       {!s.permissions.hasFullDiskAccess && (
@@ -141,31 +149,40 @@ export default function OverviewScreen() {
           )}
         </div>
       </section>
-      <div className="tiles">
-        {metrics.map(({ name, Icon, value, caption, foot, colour, values }, i) => (
-          <button
-            className="tile card"
-            key={name}
-            onClick={() => navigate(i === 3 ? 'battery' : 'performance')}
-          >
-            <h3 className="row">
-              <Icon style={{ color: colour }} />
-              {name}
-            </h3>
-            <div className="metric">{value}</div>
-            <div className="sub">{caption}</div>
-            <Chart
-              values={values}
-              colour={colour}
-              unit={i === 3 && !s.battery.hasBattery ? ' W' : '%'}
-            />
-            <div className="sub" title={foot}>
-              {foot}
-            </div>
-          </button>
-        ))}
-      </div>
+      <MetricTiles />
       <Suggestions />
     </div>
   )
 }
+
+const MetricTiles = memo(function MetricTiles() {
+  const { navigate } = useGlade([])
+  const hasBattery = useGladeSelector(s => s.battery.hasBattery)
+  const metrics = useMetrics()
+  return (
+    <div className="tiles">
+      {metrics.map(({ name, Icon, value, caption, foot, colour, values }, i) => (
+        <button
+          className="tile card"
+          key={name}
+          onClick={() => navigate(i === 3 ? 'battery' : 'performance')}
+        >
+          <h3 className="row">
+            <Icon style={{ color: colour }} />
+            {name}
+          </h3>
+          <div className="metric">{value}</div>
+          <div className="sub">{caption}</div>
+          <Chart
+            values={values}
+            colour={colour}
+            unit={i === 3 && !hasBattery ? ' W' : '%'}
+          />
+          <div className="sub" title={foot}>
+            {foot}
+          </div>
+        </button>
+      ))}
+    </div>
+  )
+})

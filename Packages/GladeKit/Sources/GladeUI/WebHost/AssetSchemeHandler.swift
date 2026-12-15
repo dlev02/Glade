@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 import WebKit
 
@@ -6,24 +7,64 @@ import WebKit
 /// here so a file URL (or a file's contents) never reaches the web process.
 final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
   static let scheme = "glade-app"
-  private let icons = NSCache<NSString, NSData>()
-
-  override init() {
-    super.init()
-    icons.totalCostLimit = 16 * 1024 * 1024
-  }
+  private static let icons: NSCache<NSString, NSData> = {
+    let cache = NSCache<NSString, NSData>()
+    cache.totalCostLimit = 16 * 1024 * 1024
+    return cache
+  }()
+  private static let webUIRoot: URL? = Bundle.module.url(forResource: "WebUI", withExtension: nil)?.resolvingSymlinksInPath()
+  private var activeTasks: Set<ObjectIdentifier> = []
 
   func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
     guard let url = task.request.url else {
       task.didFailWithError(URLError(.badURL))
       return
     }
-    let resource: (Data, String)?
     switch url.host {
-    case "ui": resource = asset(url)
-    case "icon": resource = icon(url).map { ($0, "image/png") }
-    default: resource = nil
+    case "ui":
+      deliver(asset(url), for: url, to: task)
+    case "icon":
+      let cacheKey = url.absoluteString
+      if let cached = Self.icons.object(forKey: cacheKey as NSString) {
+        deliver((cached as Data, "image/png"), for: url, to: task)
+        return
+      }
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+      func value(_ name: String) -> String? { query?.first { $0.name == name }?.value }
+      let size = min(512, max(1, Int(value("size") ?? "") ?? 64))
+      let gladeImage: CGImage?
+      let bundleID: String?
+      let rawPath: String?
+      if value("app") == "glade" {
+        var rect = CGRect(x: 0, y: 0, width: size, height: size)
+        gladeImage = NSApp.applicationIconImage.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        bundleID = nil
+        rawPath = nil
+      } else {
+        gladeImage = nil
+        bundleID = value("bundleId")
+        rawPath = value("path")
+      }
+      let taskID = ObjectIdentifier(task)
+      activeTasks.insert(taskID)
+      Task { [weak self] in
+        let data = await Task.detached(priority: .userInitiated) {
+          Self.loadIcon(gladeImage: gladeImage, bundleID: bundleID, rawPath: rawPath, size: size)
+        }.value
+        guard let self, self.activeTasks.remove(taskID) != nil else { return }
+        if let data { Self.icons.setObject(data as NSData, forKey: cacheKey as NSString, cost: data.count) }
+        self.deliver(data.map { ($0, "image/png") }, for: url, to: task)
+      }
+    default:
+      deliver(nil, for: url, to: task)
     }
+  }
+
+  func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+    activeTasks.remove(ObjectIdentifier(task))
+  }
+
+  private func deliver(_ resource: (Data, String)?, for url: URL, to task: any WKURLSchemeTask) {
     let cacheControl = url.host == "icon" ? "public, max-age=3600" : "no-cache"
     let headers = [
       "Content-Type": resource?.1 ?? "text/plain", "Cache-Control": cacheControl,
@@ -40,12 +81,8 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
     task.didFinish()
   }
 
-  func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
-    // Responses finish synchronously, so there is no outstanding work to cancel.
-  }
-
   private func asset(_ url: URL) -> (Data, String)? {
-    guard let root = Bundle.module.url(forResource: "WebUI", withExtension: nil)?.resolvingSymlinksInPath() else { return nil }
+    guard let root = Self.webUIRoot else { return nil }
     let path = url.path(percentEncoded: false)
     guard !path.split(separator: "/").contains(".."), !path.contains("\0") else { return nil }
     var file = root.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
@@ -57,31 +94,36 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
     return (data, mime[ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream")
   }
 
-  private func icon(_ url: URL) -> Data? {
-    let key = url.absoluteString as NSString
-    if let cached = icons.object(forKey: key) { return cached as Data }
-    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-    func value(_ name: String) -> String? { query?.first { $0.name == name }?.value }
-    let size = min(512, max(1, Int(value("size") ?? "") ?? 64))
-    let image: NSImage
-    if value("app") == "glade" {
-      image = NSApp.applicationIconImage
+  nonisolated private static func loadIcon(gladeImage: CGImage?, bundleID: String?, rawPath: String?, size: Int) -> Data? {
+    let source: CGImage?
+    if let gladeImage {
+      source = gladeImage
     } else {
-      let bundle = value("bundleId").flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-      guard let path = bundle?.path ?? value("path"), path.hasPrefix("/"),
+      let bundle = bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+      guard let path = bundle?.path ?? rawPath, path.hasPrefix("/"),
             FileManager.default.fileExists(atPath: path) else { return nil }
-      image = NSWorkspace.shared.icon(forFile: path)
+      let image = NSWorkspace.shared.icon(forFile: path)
+      var rect = CGRect(x: 0, y: 0, width: size, height: size)
+      source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
-    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
-      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-      bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    context.imageInterpolation = .high
-    image.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
-    NSGraphicsContext.restoreGraphicsState()
-    guard let data = bitmap.representation(using: .png, properties: [:]) else { return nil }
-    icons.setObject(data as NSData, forKey: key, cost: data.count)
-    return data
+    guard let source else { return nil }
+    return rasterise(source, size: size)
+  }
+
+  nonisolated private static func rasterise(_ cgImage: CGImage, size: Int) -> Data? {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let context = CGContext(
+      data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+      space: colorSpace, bitmapInfo: bitmapInfo
+    ) else { return nil }
+    context.interpolationQuality = .high
+    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+    guard let scaled = context.makeImage() else { return nil }
+    let data = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(destination, scaled, nil)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return data as Data
   }
 }

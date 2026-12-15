@@ -150,7 +150,7 @@ extension GladeBridge {
       if !model.config.protectedPaths.contains(path) { model.config.protectedPaths.append(path) }
     case "storage.advise": await model.adviseStorage(goal: p.values["goal"] as? String)
     case "usage.open", "usage.measure", "usage.cleanClosed":
-      if method == "usage.open" { model.openUsage() }
+      if method == "usage.open" { await model.openUsage() }
       if method == "usage.measure" { model.measureUsage() }
       if method == "usage.cleanClosed" {
         let text: String = try p.require("sinceISO")
@@ -235,7 +235,6 @@ extension GladeBridge {
       schedule()
     case "network.dismissSetup":
       model.networkSetupAsked = true
-      schedule()
     case "network.saveRouterAccess", "network.forgetRouterAccess":
       let host: String = try p.require("host")
       guard let status = model.network.status, host == status.path.router,
@@ -327,18 +326,40 @@ extension GladeBridge {
         let backup = try model.cleanedLittleSnitchBackup().get()
         return ["saved": try await save(backup.data, as: backup.name), "removed": backup.removed]
       } catch { return ["saved": false, "error": error.localizedDescription] }
+    case "assistant.listRuns":
+      let runs = model.isDemo ? SampleData.sampleRuns() : await Task.detached(priority: .userInitiated) { Assistant.runs() }.value
+      return ["runs": runs.map { runFields($0, includeBody: false) }]
+    case "assistant.getRun":
+      let id = try p.id
+      let run: AssistantRun? = if model.isDemo {
+        SampleData.sampleRuns().first { $0.id == id }
+      } else {
+        await Task.detached(priority: .userInitiated) { Assistant.runs(limit: 100).first { $0.id == id } }.value
+      }
+      return ["run": run.map { runFields($0, includeBody: true) }]
     case "assistant.loadRuns":
-      let runs = model.isDemo ? SampleData.sampleRuns() : await Task.detached { Assistant.runs() }.value
-      return ["runs": runs.map { r -> Fields in
-        ["id": r.id, "date": r.date, "purpose": r.purpose, "provider": r.provider, "model": r.model, "system": r.system, "prompt": r.prompt,
-         "reply": r.reply, "error": r.error, "duration": r.duration, "inputTokens": r.inputTokens, "outputTokens": r.outputTokens, "costUSD": r.costUSD, "rejected": r.rejected, "proactive": r.proactive,
-         "providerName": model.providerName(r.provider)]
-      }]
+      let runs = model.isDemo ? SampleData.sampleRuns() : await Task.detached(priority: .userInitiated) { Assistant.runs() }.value
+      return ["runs": runs.map { runFields($0, includeBody: true) }]
     case "assistant.refreshProviders":
       if !model.isDemo { await model.refreshProviders() }
     default: throw RequestError.invalid
     }
     return [:]
+  }
+
+  private func runFields(_ r: AssistantRun, includeBody: Bool) -> Fields {
+    var out: Fields = [
+      "id": r.id, "date": r.date, "purpose": r.purpose, "provider": r.provider, "model": r.model,
+      "error": r.error, "duration": r.duration, "inputTokens": r.inputTokens, "outputTokens": r.outputTokens,
+      "costUSD": r.costUSD, "rejected": r.rejected, "proactive": r.proactive,
+      "providerName": model.providerName(r.provider),
+    ]
+    if includeBody {
+      out.set("system", r.system)
+      out.set("prompt", r.prompt)
+      out.set("reply", r.reply)
+    }
+    return out
   }
 
   private func save(_ data: Data, as name: String) async throws -> Bool {

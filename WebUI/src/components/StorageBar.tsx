@@ -1,14 +1,17 @@
-import { useGlade } from '../bridge/client'
+import { useGlade, useGladeSelector } from '../bridge/client'
 import { bytes, percent } from '../utils/format'
 import { useState } from 'react'
+export function opensUsage(id: string) {
+  return id === 'macos' || id === 'personal' || id === 'other'
+}
 export function colour(id: string) {
   return 'var(--' + id + ',var(--border-strong))'
 }
 export default function StorageBar({ mini = false }: { mini?: boolean }) {
-  const { state, navigate, open } = useGlade()
-  const total = state.snapshot?.disk.totalBytes || 1
+  const { state, navigate, open } = useGlade(['storageSegments'])
+  const total = useGladeSelector(s => s.snapshot?.disk.totalBytes || 1)
   const [active, set] = useState('')
-  const choose = (id: string) => (id === 'other' ? open('usage') : navigate('storage'))
+  const choose = (id: string) => (opensUsage(id) ? open('usage') : navigate('storage'))
   return (
     <>
       <div className={'storageBar ' + (mini ? 'mini' : '')} onMouseLeave={() => set('')}>

@@ -31,7 +31,7 @@ export default function NetworkTab() {
           onChange={(readRouter) => update({ readRouter })}
         />
       </Group>
-      <fieldset disabled={!network.enabled} className="disabled:opacity-60">
+      <fieldset disabled={!network.enabled}>
         <Group>
           <Row label="Internet latency host">
             <form

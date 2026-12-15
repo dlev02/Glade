@@ -19,7 +19,7 @@ export default function SearchTab() {
           }
         />
       </Group>
-      <fieldset disabled={!index.enabled} className="disabled:opacity-60">
+      <fieldset disabled={!index.enabled}>
         <Folders />
         <Group>
           <Toggle

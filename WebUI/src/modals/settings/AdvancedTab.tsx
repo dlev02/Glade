@@ -90,6 +90,7 @@ export default function AdvancedTab() {
         <CommandLine integration={integration} />
       </Group>
       <Group title="Connect to agents">
+        {!info && <Row label="Checking…" />}
         {info?.agents.map((agent) => (
           <div key={agent.id} className="pb-3">
             <Row label={agent.title} detail={agent.summary}>

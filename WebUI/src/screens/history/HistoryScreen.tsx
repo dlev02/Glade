@@ -1,8 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { History, Trash2 } from 'lucide-react'
 import type { ReceiptDTO } from '../../bridge/types'
 import { bytes, number, time } from '../../utils/format'
 import { selectReceipt, useHistorySelection } from './historySelection'
+
+const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
 function dayTitle(date: Date) {
   const today = new Date()
@@ -10,11 +13,7 @@ function dayTitle(date: Date) {
   const yesterday = new Date(today)
   yesterday.setDate(today.getDate() - 1)
   if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
-  return date.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    ...(date.getFullYear() === today.getFullYear() ? { weekday: 'long' } : { year: 'numeric' }),
-  })
+  return (date.getFullYear() === today.getFullYear() ? weekday : fullDate).format(date)
 }
 
 export default function HistoryScreen() {
@@ -44,19 +43,22 @@ export default function HistoryScreen() {
     return () => window.removeEventListener('keydown', move)
   }, [receipts, selected])
 
+  const { days, freed, trashed } = useMemo(() => {
+    const days = new Map<string, ReceiptDTO[]>()
+    let freed = 0
+    let trashed = 0
+    for (const receipt of receipts) {
+      const day = dayTitle(new Date(receipt.date))
+      if (!days.has(day)) days.set(day, [])
+      days.get(day)?.push(receipt)
+      freed += receipt.freedBytes
+      trashed += receipt.trashedBytes
+    }
+    return { days, freed, trashed }
+  }, [receipts])
+
   if (!selected) {
     return <div className="card empty"><History className="mx-auto mb-2" />Nothing cleaned yet</div>
-  }
-
-  const days = new Map<string, ReceiptDTO[]>()
-  let freed = 0
-  let trashed = 0
-  for (const receipt of receipts) {
-    const day = dayTitle(new Date(receipt.date))
-    if (!days.has(day)) days.set(day, [])
-    days.get(day)?.push(receipt)
-    freed += receipt.freedBytes
-    trashed += receipt.trashedBytes
   }
 
   return (

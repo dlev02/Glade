@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, Ellipsis, Wind } from 'lucide-react'
-import { glade, useGlade } from '../../bridge/client'
+import { glade, useGlade, useGladeSelector } from '../../bridge/client'
 import { bytes, number, percent, rate, time } from '../../utils/format'
 import { AppIcon, Segmented, useMenu, type Actions } from '../../components/UI'
 import Suggestions from '../../components/Suggestions'
@@ -10,7 +10,7 @@ import { Chart } from '../../components/Chart'
 function LivePanels() {
   const {
     state: { snapshot: x },
-  } = useGlade()
+  } = useGlade(['snapshot'])
   const metrics = useMetrics()
   if (!x) return null
   const { memory: m, cpu: c, gpu: g } = x
@@ -47,8 +47,10 @@ function LivePanels() {
                   {bytes(n)}
                 </div>
               ))}
-              <div className="between sub">
-                Swap<b>{bytes(m.swapUsedBytes)}</b>
+              <div className="row sub">
+                <span className="w-[7px] shrink-0" />
+                <span className="grow">Swap</span>
+                <b>{bytes(m.swapUsedBytes)}</b>
               </div>
             </>
           ) : i === 1 ? (
@@ -75,7 +77,7 @@ function LivePanels() {
               )}
             </>
           ) : (
-            <div className="stack sub">
+            <div className="space-y-2 sub">
               <div className="between">
                 Graphics cores<b>{number(g?.coreCount)}</b>
               </div>
@@ -93,7 +95,7 @@ function LivePanels() {
   )
 }
 export default function PerformanceScreen() {
-  const { state: s, open, command, notify } = useGlade()
+  const { state: s, open, command, notify } = useGlade(['apps', 'simulators', 'snapshot'])
   const [filter, choose] = useState<'Apps' | 'Processes' | 'All'>('Apps'),
     [query, search] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -109,68 +111,72 @@ export default function PerformanceScreen() {
       }
     }
   }, [command])
-  const traffic = new Map(s.network.traffic.map((t) => [t.id, t.total]))
-  const rows = [...s.apps, ...s.simulators]
-    .filter(
-      (a) =>
-        a.name.toLowerCase().includes(query.toLowerCase()) &&
-        (filter === 'All' ||
-          (filter === 'Apps'
-            ? !('kind' in a) || a.kind === 'app'
-            : 'kind' in a && a.kind === 'process')),
-    )
-    .map((a) => {
-      const app = 'id' in a ? a : null,
-        sim = 'udid' in a ? a : null
-      const id = app?.id ?? sim!.udid
-      const last = app?.lastActive ?? sim?.lastActivity
-      const status = app
-        ? [
-            app.isFrontmost && 'In front',
-            app.isPlayingAudio && 'Audio',
-            app.isCapturingAudio && 'Mic',
-            app.preventingSleep && 'Awake',
-            app.keepRunning && 'Keep running',
-            app.isHidden && 'Idle',
-          ].filter(Boolean)
-        : [sim?.isIdle ? 'Idle' : sim?.state]
-      const can = app && !app.isGlade && !app.isSystem
-      const actions: Actions = sim
-        ? {
-            'Shut Down': async () =>
-              notify((await glade.call('perf.shutDownSimulator', { udid: id })).message),
-          }
-        : {
-            Quit: can && (async () => notify((await glade.call('perf.quitApp', { id })).message)),
-            'Force Quit…': can && (() => open('force', { id, title: a.name })),
-            Relaunch:
-              can &&
-              app.bundlePath &&
-              (async () => notify((await glade.call('perf.relaunchApp', { id })).message)),
-            [app?.keepRunning ? 'Allow Quitting' : 'Keep Running']:
-              app?.bundleIdentifier &&
-              (() => glade.call('perf.setKeepRunning', { id, keep: !app.keepRunning })),
-            'Show in Finder':
-              app?.bundlePath && (() => glade.call('system.showInFinder', { paths: [app.bundlePath!] })),
-          }
-      const fields: Record<string, string | number> = {
-        Name: a.name,
-        Memory: a.memoryBytes,
-        CPU: a.cpuPercent,
-        GPU: a.gpuPercent ?? 0,
-        Network: traffic.get(id) ?? 0,
-        'Last Used': last ?? '',
-      }
-      return { id, app, sim, status, actions, fields, a, last }
+  const activity = useGladeSelector(s => s.network.traffic)
+  const traffic = useMemo(() => new Map(activity.map(t => [t.id, t.total])), [activity])
+  const rows = useMemo(() => {
+    const needle = query.toLowerCase()
+    const rows = [...s.apps, ...s.simulators]
+      .filter(
+        (a) =>
+          a.name.toLowerCase().includes(needle) &&
+          (filter === 'All' ||
+            (filter === 'Apps'
+              ? !('kind' in a) || a.kind === 'app'
+              : 'kind' in a && a.kind === 'process')),
+      )
+      .map((a) => {
+        const app = 'id' in a ? a : null,
+          sim = 'udid' in a ? a : null
+        const id = app?.id ?? sim!.udid
+        const last = app?.lastActive ?? sim?.lastActivity
+        const status = app
+          ? [
+              app.isFrontmost && 'In front',
+              app.isPlayingAudio && 'Audio',
+              app.isCapturingAudio && 'Mic',
+              app.preventingSleep && 'Awake',
+              app.keepRunning && 'Keep running',
+              app.isHidden && 'Idle',
+            ].filter(Boolean)
+          : [sim?.isIdle ? 'Idle' : sim?.state]
+        const can = app && !app.isGlade && !app.isSystem
+        const actions = (): Actions => sim
+          ? {
+              'Shut Down': async () =>
+                notify((await glade.call('perf.shutDownSimulator', { udid: id })).message),
+            }
+          : {
+              Quit: can && (async () => notify((await glade.call('perf.quitApp', { id })).message)),
+              'Force Quit…': can && (() => open('force', { id, title: a.name })),
+              Relaunch:
+                can &&
+                app.bundlePath &&
+                (async () => notify((await glade.call('perf.relaunchApp', { id })).message)),
+              [app?.keepRunning ? 'Allow Quitting' : 'Keep Running']:
+                app?.bundleIdentifier &&
+                (() => glade.call('perf.setKeepRunning', { id, keep: !app.keepRunning })),
+              'Show in Finder':
+                app?.bundlePath && (() => glade.call('system.showInFinder', { paths: [app.bundlePath!] })),
+            }
+        const fields: Record<string, string | number> = {
+          Name: a.name,
+          Memory: a.memoryBytes,
+          CPU: a.cpuPercent,
+          GPU: a.gpuPercent ?? 0,
+          Network: traffic.get(id) ?? 0,
+          'Last Used': last ?? '',
+        }
+        return { id, app, sim, status, actions, fields, a, last }
+      })
+    return rows.sort((a, b) => {
+      const x = a.fields[sort.key],
+        y = b.fields[sort.key]
+      return sort.dir * (typeof x === 'number' ? x - Number(y) : x.localeCompare(String(y)))
     })
-  rows.sort((a, b) => {
-    const x = a.fields[sort.key],
-      y = b.fields[sort.key]
-    return sort.dir * (typeof x === 'number' ? x - Number(y) : x.localeCompare(String(y)))
-  })
+  }, [s.apps, s.simulators, traffic, query, filter, sort, open, notify])
   const gpu = rows.some((r) => r.a.gpuPercent),
     net = rows.some((r) => r.fields.Network)
-  const appCount = s.apps.filter((a) => a.kind === 'app').length
+  const appCount = useMemo(() => s.apps.filter(a => a.kind === 'app').length, [s.apps])
   return (
     <div className="stack">
       <div className="between">
@@ -236,7 +242,7 @@ export default function PerformanceScreen() {
             </thead>
             <tbody>
               {rows.map(({ id, a, app, actions, status, last }) => (
-                <tr key={id} onContextMenu={(e) => menu.show(e, actions)}>
+                <tr key={id} onContextMenu={(e) => menu.show(e, actions())}>
                   <td>
                     <div className="row">
                       <AppIcon path={app?.bundlePath} bundleId={app?.bundleIdentifier} />
@@ -254,7 +260,7 @@ export default function PerformanceScreen() {
                   {net && <td>{rate(traffic.get(id))}</td>}
                   <td>{app?.isFrontmost ? 'Now' : last ? time(last) : '—'}</td>
                   <td>
-                    <button title="Actions" className="icon" onClick={(e) => menu.show(e, actions)}>
+                    <button title="Actions" className="icon" onClick={(e) => menu.show(e, actions())}>
                       <Ellipsis />
                     </button>
                   </td>

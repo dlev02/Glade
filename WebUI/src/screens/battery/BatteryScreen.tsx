@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Ellipsis, HeartPulse, Thermometer, Zap } from 'lucide-react'
 import { useGlade, glade } from '../../bridge/client'
 import { Chart } from '../../components/Chart'
@@ -7,6 +7,7 @@ import Suggestions from '../../components/Suggestions'
 import { number, percent, time } from '../../utils/format'
 import type { EnergyReportDTO } from '../../bridge/types'
 
+const dayLabel = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 const batteryTabs = ['Overview', 'Power', 'Awake & Sleep'] as const
 type BatteryTab = (typeof batteryTabs)[number]
 
@@ -21,7 +22,7 @@ function Energy({ limit, onShowAll }: { limit?: number; onShowAll?: () => void }
     state: { battery: b },
     open,
     notify,
-  } = useGlade()
+  } = useGlade(['battery'])
   const menu = useMenu()
   const [period, choose] = useState<keyof typeof periods>(
     b.initialEnergy.period === 'hour' ? 'Last Hour' : 'Now',
@@ -101,7 +102,7 @@ function AwakeCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => voi
   const {
     state: { battery: b },
     notify,
-  } = useGlade()
+  } = useGlade(['battery'])
   const tech = b.detailMode === 'technical'
   const holders = b.awake?.holders ?? []
   const shown = limit ? holders.slice(0, limit) : holders
@@ -137,7 +138,7 @@ function AwakeCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => voi
 function SleepCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => void }) {
   const {
     state: { battery: b },
-  } = useGlade()
+  } = useGlade(['battery'])
   const tech = b.detailMode === 'technical'
   const shown = limit ? b.sleeps.slice(0, limit) : b.sleeps
   return (
@@ -169,20 +170,30 @@ function SleepCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => voi
 export default function BatteryScreen() {
   const {
     state: { battery: b },
-  } = useGlade()
+  } = useGlade(['battery'])
   const [tab, setTab] = useState<BatteryTab>('Overview')
   const [range, choose] = useState<'24h' | '7d' | '30d'>('24h')
   const r = b.status?.reading,
     tech = b.detailMode === 'technical',
     samples = b.history.samples
-  const end = Date.parse(samples.at(-1)?.date ?? '')
-  const recent = samples.filter(
-    (p) => end - Date.parse(p.date) <= { '24h': 1, '7d': 7, '30d': 30 }[range] * 86400000,
-  )
-  const points = recent.filter(
-    (_, i) => i % Math.ceil(recent.length / 600) === 0 || i === recent.length - 1,
-  )
-  const kpis = [
+  const points = useMemo(() => {
+    const end = Date.parse(samples.at(-1)?.date ?? '')
+    const recent = samples.filter(
+      (p) => end - Date.parse(p.date) <= { '24h': 1, '7d': 7, '30d': 30 }[range] * 86400000,
+    )
+    return recent.filter(
+      (_, i) => i % Math.ceil(recent.length / 600) === 0 || i === recent.length - 1,
+    )
+  }, [samples, range])
+  const charge = useMemo(() => points.map(p => p.percent), [points])
+  const bands = useMemo(() => points.map((p, i) =>
+    b.sleeps.some((s) => s.start <= (points[i + 1]?.date ?? p.date) && s.end >= p.date)
+      ? 'var(--violet)'
+      : p.state === 'onBattery'
+        ? ''
+        : 'var(--good)',
+  ), [points, b.sleeps])
+  const kpis = useMemo(() => [
     {
       title: 'Health',
       Icon: HeartPulse,
@@ -210,7 +221,7 @@ export default function BatteryScreen() {
       note: r?.condition ?? 'Battery',
       unit: ' °C',
     },
-  ]
+  ], [b.history.health, r, points])
   return (
     <div className="stack">
       <div className="between">
@@ -242,17 +253,11 @@ export default function BatteryScreen() {
                 </div>
                 <Chart
                   height={170}
-                  values={points.map((p) => p.percent)}
+                  values={charge}
                   domain={[0, 100]}
                   colour="var(--good)"
                   limit={b.status?.limitPercent}
-                  bands={points.map((p, i) =>
-                    b.sleeps.some((s) => s.start <= (points[i + 1]?.date ?? p.date) && s.end >= p.date)
-                      ? 'var(--violet)'
-                      : p.state === 'onBattery'
-                        ? ''
-                        : 'var(--good)',
-                  )}
+                  bands={bands}
                   tip={(i) => {
                     const p = points[i]
                     return (
@@ -267,17 +272,23 @@ export default function BatteryScreen() {
                 <div className="between sub">
                   {[0, 0.25, 0.5, 0.75, 1].map((f) => {
                     const p = points[Math.round(f * (points.length - 1))]
+                    if (!p) return null
+                    const first = points[0],
+                      last = points[points.length - 1]
+                    const prefix =
+                      range === '24h' &&
+                      f === 0 &&
+                      first &&
+                      last &&
+                      new Date(first.date).toDateString() !== new Date(last.date).toDateString()
+                        ? 'Yesterday '
+                        : ''
                     return (
-                      p && (
-                        <span key={f}>
-                          {range === '24h'
-                            ? time(p.date)
-                            : new Date(p.date).toLocaleDateString(undefined, {
-                                day: 'numeric',
-                                month: 'short',
-                              })}
-                        </span>
-                      )
+                      <span key={f}>
+                        {range === '24h'
+                          ? prefix + time(p.date)
+                          : dayLabel.format(new Date(p.date))}
+                      </span>
                     )
                   })}
                 </div>

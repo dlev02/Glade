@@ -14,12 +14,12 @@ import {
   SquarePen,
   Wifi,
 } from 'lucide-react'
-import { useState } from 'react'
-import { glade, useGlade } from '../bridge/client'
+import { useMemo, useState } from 'react'
+import { glade, useGlade, useGladeSelector } from '../bridge/client'
 import type { SectionId } from '../bridge/types'
 import { useMenu } from '../components/UI'
 import { bytes } from '../utils/format'
-import StorageBar from '../components/StorageBar'
+import StorageBar, { colour, opensUsage } from '../components/StorageBar'
 export const sections = {
   overview: Gauge,
   storage: HardDrive,
@@ -36,15 +36,18 @@ export function newChat() {
   return glade.call('assistant.clearConversation')
 }
 export default function Sidebar({ rail }: { rail: boolean }) {
-  const { state, navigate, open } = useGlade()
-  const { assistant: a, snapshot, section } = state
+  const { state, navigate, open } = useGlade(['section', 'batteryTitle', 'permissions', 'storageSegments'])
+  const { section } = state
+  const conversations = useGladeSelector(s => s.assistant.savedConversations)
+  const canSwitch = useGladeSelector(s => s.assistant.canSwitchConversation)
   const [expanded, set] = useState(true)
   const menu = useMenu()
-  const d = snapshot?.disk
+  const d = useGladeSelector(s => s.snapshot?.disk, (a, b) =>
+    a?.availableBytes === b?.availableBytes && a?.totalBytes === b?.totalBytes && a?.freeFraction === b?.freeFraction)
   const title = d ? bytes(d.availableBytes) + ' free of ' + bytes(d.totalBytes) : 'Storage'
-  const chats = [...a.savedConversations].sort(
+  const chats = useMemo(() => [...conversations].sort(
     (a, b) => Number(b.pinned) - Number(a.pinned) || b.updated.localeCompare(a.updated),
-  )
+  ), [conversations])
   return (
     <nav className={rail ? 'rail' : ''}>
       <button className="search" title="Quick Open (⌘K)" onClick={() => open('quickOpen')}>
@@ -76,7 +79,7 @@ export default function Sidebar({ rail }: { rail: boolean }) {
             <button
               title="New conversation"
               className="icon"
-              disabled={!a.canSwitchConversation}
+              disabled={!canSwitch}
               onClick={() => {
                 navigate('assistant')
                 void newChat()
@@ -88,61 +91,63 @@ export default function Sidebar({ rail }: { rail: boolean }) {
           {expanded &&
             chats.slice(0, 7).map((c, index) => {
               const id = c.id
-              const below = chats.slice(index + 1).filter((x) => !x.pinned)
-              const others = chats.filter((x) => !x.pinned && x.id !== id)
-              const sparesPinned = chats.some((x) => x.pinned && x.id !== id)
-              const actions = {
-                'Rename…': () => open('rename', c),
-                [c.pinned ? 'Unpin' : 'Pin']: () =>
-                  glade.call('assistant.setPinned', { id, pinned: !c.pinned }),
-                [c.unread ? 'Mark as Read' : 'Mark as Unread']: () =>
-                  glade.call('assistant.setUnread', { id, unread: !c.unread }),
-                '---': () => {},
-                'Delete…': () =>
-                  open('delete', {
-                    ids: [id],
-                    title: 'Delete “' + c.title + '”?',
-                    message: 'This conversation will be removed.',
-                    buttonTitle: 'Delete',
-                  }),
-                'Delete Chats Below…':
-                  below.length > 0 &&
-                  (() =>
+              function actions() {
+                const below = chats.slice(index + 1).filter((x) => !x.pinned)
+                const others = chats.filter((x) => !x.pinned && x.id !== id)
+                const sparesPinned = chats.some((x) => x.pinned && x.id !== id)
+                return {
+                  'Rename…': () => open('rename', c),
+                  [c.pinned ? 'Unpin' : 'Pin']: () =>
+                    glade.call('assistant.setPinned', { id, pinned: !c.pinned }),
+                  [c.unread ? 'Mark as Read' : 'Mark as Unread']: () =>
+                    glade.call('assistant.setUnread', { id, unread: !c.unread }),
+                  '---': () => {},
+                  'Delete…': () =>
                     open('delete', {
-                      ids: below.map((x) => x.id),
-                      title:
-                        below.length === 1
-                          ? 'Delete 1 conversation below this?'
-                          : 'Delete ' + below.length + ' conversations below this?',
-                      message: 'This can’t be undone.',
-                      buttonTitle:
-                        below.length === 1
-                          ? 'Delete 1 Conversation'
-                          : 'Delete ' + below.length + ' Conversations',
-                    })),
-                'Delete Other Chats…':
-                  others.length > 0 &&
-                  (() =>
-                    open('delete', {
-                      ids: others.map((x) => x.id),
-                      title:
-                        others.length === 1
-                          ? 'Delete 1 other conversation?'
-                          : 'Delete ' + others.length + ' other conversations?',
-                      message:
-                        (sparesPinned ? 'Pinned conversations will be kept. ' : '') +
-                        'This can’t be undone.',
-                      buttonTitle:
-                        others.length === 1
-                          ? 'Delete 1 Conversation'
-                          : 'Delete ' + others.length + ' Conversations',
-                    })),
+                      ids: [id],
+                      title: 'Delete “' + c.title + '”?',
+                      message: 'This conversation will be removed.',
+                      buttonTitle: 'Delete',
+                    }),
+                  'Delete Chats Below…':
+                    below.length > 0 &&
+                    (() =>
+                      open('delete', {
+                        ids: below.map((x) => x.id),
+                        title:
+                          below.length === 1
+                            ? 'Delete 1 conversation below this?'
+                            : 'Delete ' + below.length + ' conversations below this?',
+                        message: 'This can’t be undone.',
+                        buttonTitle:
+                          below.length === 1
+                            ? 'Delete 1 Conversation'
+                            : 'Delete ' + below.length + ' Conversations',
+                      })),
+                  'Delete Other Chats…':
+                    others.length > 0 &&
+                    (() =>
+                      open('delete', {
+                        ids: others.map((x) => x.id),
+                        title:
+                          others.length === 1
+                            ? 'Delete 1 other conversation?'
+                            : 'Delete ' + others.length + ' other conversations?',
+                        message:
+                          (sparesPinned ? 'Pinned conversations will be kept. ' : '') +
+                          'This can’t be undone.',
+                        buttonTitle:
+                          others.length === 1
+                            ? 'Delete 1 Conversation'
+                            : 'Delete ' + others.length + ' Conversations',
+                      })),
+                }
               }
               return (
-                <div key={id} className="chat row" onContextMenu={(e) => menu.show(e, actions)}>
+                <div key={id} className="chat row" onContextMenu={(e) => menu.show(e, actions())}>
                   <button
                     className="min-w-0 grow"
-                    disabled={!a.canSwitchConversation}
+                    disabled={!canSwitch}
                     onClick={() => {
                       navigate('assistant')
                       void glade.call('assistant.openConversation', { id })
@@ -155,7 +160,7 @@ export default function Sidebar({ rail }: { rail: boolean }) {
                   <button
                     className="icon"
                     title="Conversation actions"
-                    onClick={(e) => menu.show(e, actions)}
+                    onClick={(e) => menu.show(e, actions())}
                   >
                     <Ellipsis />
                   </button>
@@ -199,8 +204,9 @@ export default function Sidebar({ rail }: { rail: boolean }) {
             {state.storageSegments.map((s) => (
               <button
                 key={s.id}
-                onClick={() => (s.id === 'other' ? open('usage') : navigate('storage'))}
+                onClick={() => (opensUsage(s.id) ? open('usage') : navigate('storage'))}
               >
+                <i className="dot" style={{ color: colour(s.id) }} />
                 <span className="grow">{s.title}</span>
                 {bytes(s.bytes)}
               </button>

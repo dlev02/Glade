@@ -4,18 +4,34 @@ import GladeKit
 /// What the Network section shows, kept fresh by `AppModel` while it’s on screen.
 public struct NetworkState {
   var liveRevision = UUID()
+  var statusRevision = UUID()
   var historyRevision = UUID()
   var testsRevision = UUID()
   var littleSnitchRevision = UUID()
 
   /// The last full reading: path, Wi-Fi, router and the speed test.
-  public var status: NetworkStatus? { didSet { liveRevision = UUID() } }
+  public var status: NetworkStatus? {
+    didSet {
+      liveRevision = UUID()
+      statusRevision = UUID()
+    }
+  }
   /// One sample a second for the last two minutes, while the section shows.
   public var live: [NetworkWatch.Sample] = [] { didSet { liveRevision = UUID() } }
   /// Every app’s traffic, bytes a second, busiest first.
   public var traffic: [AppTraffic] = [] { didSet { liveRevision = UUID() } }
-  public var wifi: WiFiLink? { didSet { liveRevision = UUID() } }
-  public var targets: NetworkTargets? { didSet { liveRevision = UUID() } }
+  public var wifi: WiFiLink? {
+    didSet {
+      liveRevision = UUID()
+      statusRevision = UUID()
+    }
+  }
+  public var targets: NetworkTargets? {
+    didSet {
+      liveRevision = UUID()
+      statusRevision = UUID()
+    }
+  }
   /// Verdicts worked out from the live readings rather than a short burst.
   public var verdicts: [NetworkVerdict] = [] { didSet { liveRevision = UUID() } }
   public var history = NetworkHistory() { didSet { historyRevision = UUID() } }

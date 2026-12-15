@@ -40,14 +40,4 @@ extension Finding {
       goesToTrash(config) ? "Moved to the Trash; you can put it back" : "Removed straight away"
     }
   }
-
-  func removalSymbol(_ config: GladeConfig) -> String {
-    switch method {
-    case .simulatorDevice, .simulatorErase, .unavailableSimulators, .simulatorSet, .simulatorRuntime: "hammer"
-    case .gitWorktree: "arrow.trianglehead.branch"
-    case .emptyTrash: "trash.slash"
-    case .uninstallApp: "trash"
-    case .delete, .trash: goesToTrash(config) ? "trash" : "bolt"
-    }
-  }
 }

@@ -3,7 +3,7 @@ import { glade, useGlade } from '../bridge/client'
 import { Modal } from '../components/UI'
 
 export default function ReportModal() {
-  const { close } = useGlade()
+  const { close } = useGlade([])
   const [includeNames, setIncludeNames] = useState(false)
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
@@ -38,7 +38,22 @@ export default function ReportModal() {
     }
   }
   return (
-    <Modal title="Report a Problem" width={640} close={close}>
+    <Modal
+      title="Report a Problem"
+      width={640}
+      close={close}
+      footer={
+        <footer>
+          <button onClick={close}>Cancel</button>
+          <button disabled={!text || saving} onClick={save}>
+            Save to Desktop
+          </button>
+          <button className="primary" onClick={() => glade.call('report.openIssue')}>
+            Open GitHub Issue
+          </button>
+        </footer>
+      }
+    >
       <label className="row">
         <input
           type="checkbox"
@@ -66,15 +81,6 @@ export default function ReportModal() {
           Saved to the Desktop as “{saved}”
         </p>
       )}
-      <footer>
-        <button onClick={close}>Cancel</button>
-        <button disabled={!text || saving} onClick={save}>
-          Save to Desktop
-        </button>
-        <button className="primary" onClick={() => glade.call('report.openIssue')}>
-          Open GitHub Issue
-        </button>
-      </footer>
     </Modal>
   )
 }

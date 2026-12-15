@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Globe,
   Laptop,
@@ -23,9 +23,9 @@ export function SpeedModal() {
   const {
     state: { network: n },
     close,
-  } = useGlade()
+  } = useGlade(['network'])
   return (
-    <Modal title="Test speed?" close={close}>
+    <Modal title="Test Speed?" close={close}>
       <p>
         {n.status?.isLimited && 'This connection is limited. '}The test downloads and uploads{' '}
         {n.speedTestEstimate ? 'about ' + bytes(n.speedTestEstimate) : 'data'} and can slow other
@@ -51,12 +51,12 @@ export function RouterAccessModal() {
   const {
     state: { network: n },
     close,
-  } = useGlade()
+  } = useGlade(['network'])
   const [error, fail] = useState('')
   const host = n.status?.routerHost,
     saved = n.status?.router?.accessSaved
   return (
-    <Modal title="Router access" close={close}>
+    <Modal title="Router Access" close={close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault()
@@ -102,9 +102,10 @@ function DataUsed() {
     state: {
       network: { historySummary: h },
     },
-  } = useGlade()
+  } = useGlade(['network'])
   const [by, choose] = useState<'Apps' | 'Networks'>('Apps')
-  const days = h.byDay.slice(-7)
+  const days = useMemo(() => h.byDay.slice(-7), [h.byDay])
+  const totals = useMemo(() => days.map(day => day.total), [days])
   return (
     <section className="card">
       <div className="between">
@@ -118,7 +119,7 @@ function DataUsed() {
       <div className="metric">{bytes(h.weekTotal)}</div>
       <p className="sub mt-1">Last 7 days</p>
       <Chart
-        values={days.map((d) => d.total)}
+        values={totals}
         colour="var(--blue)"
         height={130}
         bars
@@ -145,20 +146,20 @@ function DevicesTab() {
   const {
     state: { network: n },
     open,
-  } = useGlade()
+  } = useGlade(['network'])
   const [filter, setFilter] = useState<'Online' | 'All'>('Online')
   const [query, setQuery] = useState('')
   const status = n.status
   const r = status?.router
   const devices = r?.devices ?? []
   const needle = query.trim().toLowerCase()
-  const filtered = devices.filter(
+  const filtered = useMemo(() => devices.filter(
     (d) =>
       (filter === 'All' || d.online) &&
       (!needle ||
         (d.name ?? '').toLowerCase().includes(needle) ||
         d.connection.toLowerCase().includes(needle)),
-  )
+  ), [devices, filter, needle])
   return (
     <div className="stack">
       <section className="card">
@@ -178,7 +179,7 @@ function DevicesTab() {
           )}
         </div>
         {r?.line && (
-          <div className="row flex-wrap gap-4 divided mt-3">
+          <div className="row flex-wrap !gap-4 divided mt-3">
             {r.line.portMbps != null && (
               <span className="sub">
                 Link <b>{number(r.line.portMbps)} Mbps</b>
@@ -247,7 +248,7 @@ function LittleSnitchCard() {
   const {
     state: { network: n },
     notify,
-  } = useGlade()
+  } = useGlade(['network'])
   const ls = n.littleSnitch
   return (
     <section className="card">
@@ -296,7 +297,7 @@ export default function NetworkScreen() {
     state: { network: n },
     open,
     notify,
-  } = useGlade()
+  } = useGlade(['network'])
   const [tab, setTab] = useState<NetworkTab>('Overview')
   const status = n.status,
     w = status?.wifi,
@@ -304,6 +305,15 @@ export default function NetworkScreen() {
     t = n.tests[0],
     last = n.live.at(-1),
     ls = n.littleSnitch
+  const latency = useMemo(() => ({
+    values: n.live.map(l => l.internetMs ?? NaN),
+    lines: [
+      { values: n.live.map(l => l.providerMs ?? NaN), colour: 'var(--violet)' },
+      { values: n.live.map(l => l.routerMs ?? NaN), colour: 'var(--teal)' },
+    ],
+  }), [n.live])
+  const signal = useMemo(() => n.signal.map(p =>
+    p.value < 0 ? p.value : Math.round((p.value / 100) * 60 - 90)), [n.signal])
   const hops = [
     { name: 'This Mac', Icon: Laptop, ms: undefined },
     { name: 'Router', Icon: Router, ms: last?.routerMs },
@@ -376,16 +386,15 @@ export default function NetworkScreen() {
           </section>
           <div className="trio">
             <section className="card">
-              <h2>Latency</h2>
+              <div className="between min-h-[30px]">
+                <h2>Latency</h2>
+              </div>
               <div className="metric">{number(last?.internetMs)} ms</div>
               <Chart
                 height={84}
                 colour="var(--blue)"
-                values={n.live.map((l) => l.internetMs ?? NaN)}
-                lines={[
-                  { values: n.live.map((l) => l.providerMs ?? NaN), colour: 'var(--violet)' },
-                  { values: n.live.map((l) => l.routerMs ?? NaN), colour: 'var(--teal)' },
-                ]}
+                values={latency.values}
+                lines={latency.lines}
                 tip={(i) => time(n.live[i].date) + ' · ' + number(n.live[i].internetMs) + ' ms'}
               />
               {hops.slice(1).map((h, i) => (
@@ -400,7 +409,7 @@ export default function NetworkScreen() {
               ))}
             </section>
             <section className="card">
-              <div className="between">
+              <div className="between min-h-[30px]">
                 <h2 className="row">
                   <Wifi />
                   {w?.networkName || status?.mediumTitle || 'Wi-Fi'}
@@ -413,7 +422,7 @@ export default function NetworkScreen() {
                   <Chart
                     height={84}
                     domain={[-95, -25]}
-                    values={n.signal.map((p) => (p.value < 0 ? p.value : Math.round((p.value / 100) * 60 - 90)))}
+                    values={signal}
                     colour="var(--teal)"
                     unit=" dBm"
                   />
@@ -433,7 +442,7 @@ export default function NetworkScreen() {
               )}
             </section>
             <section className="card">
-              <div className="between">
+              <div className="between min-h-[30px]">
                 <h2 className="row">
                   <Gauge />
                   Speed
@@ -458,7 +467,9 @@ export default function NetworkScreen() {
                   {t.activities.map((a) => (
                     <div className="between sub" title={a.sentence} key={a.name}>
                       {a.name}
-                      <b className={a.rating === 'good' ? 'good' : 'warn'}>{a.rating}</b>
+                      <b className={(a.rating === 'good' ? 'good' : 'warn') + ' capitalize'}>
+                        {a.rating}
+                      </b>
                     </div>
                   ))}
                 </>
@@ -468,7 +479,7 @@ export default function NetworkScreen() {
           </div>
           <div className="pair">
             <section className="card flex flex-col">
-              <div className="between">
+              <div className="between min-h-[30px]">
                 <h2>Using the Network</h2>
                 <small>{number(n.traffic.length)} active</small>
               </div>
@@ -501,7 +512,7 @@ export default function NetworkScreen() {
             </section>
             <div className="stack">
               <section className="card">
-                <div className="between">
+                <div className="between min-h-[30px]">
                   <h2>Your Network</h2>
                   <div className="row">
                     {status?.routerHost && r?.kind === 'AT&T gateway' && (

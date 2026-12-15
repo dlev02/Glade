@@ -71,6 +71,15 @@ public enum Snapshotter {
     let messages = sample.messages
     sample.messages = []
     model.loadSample(sample)
+    if live {
+      if let savedUsage = DiskUsageMeter.loadLast() {
+        model.usage = savedUsage
+      } else {
+        let volumes = await DiskUsageMeter.systemVolumes()
+        let total = volumes.reduce(Int64(0)) { $0 + $1.bytes }
+        if total > 0 { model.systemVolumesBytes = total }
+      }
+    }
     model.messages = messages
     model.loadNetworkSample(live ? await SampleData.liveNetwork() : SampleData.sampleNetwork(.healthy))
     model.section = screen.split(separator: "-").compactMap { AppModel.Section(rawValue: String($0)) }.first ?? section
@@ -155,7 +164,10 @@ public enum Snapshotter {
 
     let deadline = ContinuousClock.now + .seconds(3)
     while ContinuousClock.now < deadline {
-      if (try? await view.evaluateJavaScript("window.__gladeReady === true")) as? Bool == true {
+      let ready = (try? await view.evaluateJavaScript(
+        "window.__gladeReady === true && Array.from(document.images).every(i => i.complete)"
+      )) as? Bool == true
+      if ready {
         try await Task.sleep(for: .milliseconds(150))
         try await WebWindowHost.writePNG(view, to: url)
         return

@@ -16,7 +16,7 @@ body {
   accent-color: var(--accent);
   -webkit-font-smoothing: antialiased;
 }
-* {
+:root {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -127,12 +127,19 @@ button:hover:not(:disabled),
 .hoverable:hover {
   background: var(--bg-surface-hover);
 }
-button:active:not(:disabled) {
+button:active:not(:disabled, .tile, [role='switch'], .segmented button) {
   opacity: 0.72;
 }
 button:disabled {
   opacity: 0.42;
   cursor: default;
+}
+fieldset:disabled {
+  opacity: 0.52;
+}
+fieldset:disabled fieldset:disabled,
+fieldset:disabled :disabled {
+  opacity: 1;
 }
 button.primary {
   background: var(--accent);
@@ -167,21 +174,27 @@ nav button,
   background: transparent;
 }
 button.icon {
-  width: 29px;
+  width: 28px;
+  height: 28px;
   min-height: 28px;
   padding: 0;
+  justify-content: center;
   color: var(--text-secondary);
   flex: none;
 }
 button.plain:hover:not(:disabled),
 button.icon:hover:not(:disabled),
 nav button:hover:not(:disabled),
-.menu button:hover:not(:disabled) {
+.segmented button:not([aria-pressed='true']):hover:not(:disabled),
+.legend button:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+button.rounded-full:focus-visible {
+  outline-offset: 2px;
 }
 h2,
 h3,
@@ -256,6 +269,7 @@ kbd {
   padding: 20px;
   min-width: 0;
   box-shadow: var(--card-shadow);
+  contain: layout style;
 }
 .card > .between:first-child,
 .card > h2:first-child {
@@ -325,11 +339,8 @@ kbd {
 }
 .segmented button[aria-pressed='true'] {
   color: var(--text-primary);
-  background: var(--bg-elevated);
-  box-shadow: 0 1px 3px #0001;
-}
-[data-theme='dark'] .segmented button[aria-pressed='true'] {
-  background: #45454a;
+  background: var(--segmented-active);
+  box-shadow: var(--segmented-shadow);
 }
 .chart {
   position: relative;
@@ -388,8 +399,9 @@ kbd {
 .select-option[aria-selected='true'] {
   font-weight: 550;
 }
-.select-option.highlighted,
-.select-option:hover {
+.menu button:hover:not(:disabled),
+button.select-option.highlighted,
+button.select-option:hover:not(:disabled) {
   background: var(--bg-active);
 }
 .select-check {
@@ -407,6 +419,9 @@ kbd {
   bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
+  white-space: normal;
+  max-width: min(520px, 90vw);
+  text-align: center;
 }
 dialog {
   padding: 0;
@@ -426,12 +441,23 @@ dialog::backdrop {
   background: #0005;
 }
 dialog > div {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  overflow: hidden;
   padding: 20px;
 }
 dialog header {
+  flex: none;
   margin-bottom: 16px;
 }
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
 footer {
+  flex: none;
   display: flex;
   gap: 10px;
   align-items: center;
@@ -468,6 +494,13 @@ footer {
   text-align: center;
   color: var(--text-secondary);
 }
+.card.empty {
+  padding: 20px;
+}
+.finding-list {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
 table {
   width: 100%;
   text-align: right;
@@ -486,7 +519,7 @@ th {
 td:first-child,
 th:first-child {
   text-align: left;
-  padding-left: 0;
+  padding-left: 6px;
 }
 tr:last-child td {
   border: 0;
@@ -496,6 +529,27 @@ tbody tr:hover {
 }
 summary {
   cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.6px solid var(--text-tertiary);
+  border-bottom: 1.6px solid var(--text-tertiary);
+  transform: rotate(-45deg);
+  transition: transform 0.14s ease;
+  margin-right: 2px;
+}
+details[open] > summary::before {
+  transform: rotate(45deg);
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -566,7 +620,7 @@ nav {
   min-height: 0;
   z-index: 3;
 }
-nav button {
+nav button:not(.icon) {
   height: 32px;
   justify-content: flex-start;
   gap: 10px;
@@ -594,13 +648,18 @@ nav.rail {
 }
 .rail > button,
 .rail .meter > button {
+  position: relative;
   justify-content: center;
   padding: 0;
 }
 .rail > button span,
-.rail kbd,
-.rail > button i {
+.rail kbd {
   display: none;
+}
+.rail > button .dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
 }
 .chats {
   border-top: 1px solid var(--border-subtle);
@@ -610,13 +669,10 @@ nav.rail {
   min-height: 0;
 }
 .chat {
-  gap: 0;
+  gap: 2px;
 }
-.chat button {
+.chat button:not(.icon) {
   font-size: 12px;
-}
-.chat svg.lucide {
-  width: 14px;
 }
 .chat .icon {
   opacity: 0;
@@ -632,15 +688,25 @@ nav.rail {
   color: var(--text-primary);
 }
 .meter .popover {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   position: absolute;
   bottom: 100%;
   width: 235px;
   padding: 12px;
+  transition:
+    opacity 0.14s ease 0s,
+    visibility 0s linear 0.14s;
 }
 .meter:hover .popover,
 .meter:focus-within .popover {
-  display: block;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity 0.14s ease 0.22s,
+    visibility 0s linear 0.22s;
 }
 .meter .popover button {
   display: flex;
@@ -723,12 +789,12 @@ aside > div {
 button.tile {
   display: block;
   text-align: left;
-  padding: 17px;
+  padding: 20px;
   white-space: normal;
   overflow: hidden;
 }
 .tile .chart {
-  margin-inline: -17px;
+  margin-inline: -20px;
 }
 .tile .metric {
   margin: 12px 0 3px;
@@ -747,8 +813,12 @@ button.tile {
   .pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .card {
+  .card,
+  button.tile {
     padding: 15px;
+  }
+  .tile .chart {
+    margin-inline: -15px;
   }
   .hero {
     font-size: 34px;
@@ -765,7 +835,7 @@ button.tile {
     bottom: 0;
     width: 320px;
     z-index: 4;
-    box-shadow: -8px 0 24px #0001;
+    box-shadow: var(--inspector-shadow);
   }
 }
 @media (max-width: 740px) {

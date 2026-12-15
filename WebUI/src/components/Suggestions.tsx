@@ -2,7 +2,7 @@ import { Wind } from 'lucide-react'
 import { glade, useGlade } from '../bridge/client'
 import { AppIcon } from './UI'
 export default function Suggestions({ battery = false }: { battery?: boolean }) {
-  const { state, notify } = useGlade()
+  const { state, notify } = useGlade(battery ? ['battery', 'section'] : ['suggestions', 'section'])
   const items = battery ? state.battery.suggestions : state.suggestions
   if (!items.length) return null
   return (
@@ -23,7 +23,10 @@ export default function Suggestions({ battery = false }: { battery?: boolean }) 
             <h3>{s.actionable ? s.appName : s.title}</h3>
             <div className="sub">
               {s.reason}
-              {!s.reason.includes('GB') && s.facts ? ' · ' + s.facts : ''} {s.caveat}
+              {!/\b(KB|MB|GB|TB)\b/i.test(s.reason) && s.facts && !s.reason.includes(s.facts)
+                ? ' · ' + s.facts
+                : ''}{' '}
+              {s.caveat}
             </div>
           </div>
           {s.actionable && s.actionTitle && (

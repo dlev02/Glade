@@ -1,7 +1,15 @@
+const numbers = new Map<number, Intl.NumberFormat>()
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+export const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
 export function number(value?: number | null, digits = 1) {
-  return value == null || !Number.isFinite(value)
-    ? '—'
-    : value.toLocaleString('en-GB', { maximumFractionDigits: digits })
+  if (value == null || !Number.isFinite(value)) return '—'
+  let formatter = numbers.get(digits)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-GB', { maximumFractionDigits: digits })
+    numbers.set(digits, formatter)
+  }
+  return formatter.format(value)
 }
 export function bytes(value?: number | null) {
   if (value == null || !Number.isFinite(value)) return '—'
@@ -11,5 +19,7 @@ export function bytes(value?: number | null) {
 }
 export const percent = (value?: number | null) => (value == null ? '—' : number(value, 0) + '%')
 export const rate = (value?: number | null) => (value == null ? '—' : bytes(value) + '/s')
-export const time = (date: string | number) =>
-  new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+export function time(date: string | number) {
+  const value = new Date(date)
+  return Number.isFinite(+value) ? clock.format(value) : 'Invalid Date'
+}

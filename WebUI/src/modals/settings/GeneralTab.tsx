@@ -83,19 +83,37 @@ export function Toggle({
 
 let cachedIntegrations: SystemIntegrationsDTO | undefined
 
+let expires = 0
+let pending: Promise<SystemIntegrationsDTO> | undefined
+
+function readIntegrations(refresh = false) {
+  if (!refresh && cachedIntegrations && Date.now() < expires) return Promise.resolve(cachedIntegrations)
+  if (!refresh && pending) return pending
+  expires = 0
+  const request = glade.call('settings.getSystemIntegrations')
+  pending = request
+  request.then(result => {
+    if (pending !== request) return
+    cachedIntegrations = result
+    expires = Date.now() + 10_000
+    pending = undefined
+  }, () => {
+    if (pending === request) pending = undefined
+  })
+  return request
+}
+
 export function useIntegrations() {
   const [info, setInfo] = useState<SystemIntegrationsDTO | undefined>(cachedIntegrations)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let active = true
-    glade
-      .call('settings.getSystemIntegrations')
+    readIntegrations()
       .then((result) => {
-        cachedIntegrations = result
         if (active) setInfo(result)
       })
-      .catch((error) => setProblem(error.message))
+      .catch(error => { if (active) setProblem(error.message) })
     return () => {
       active = false
     }
@@ -105,9 +123,7 @@ export function useIntegrations() {
     setProblem('')
     try {
       await work()
-      const fresh = await glade.call('settings.getSystemIntegrations')
-      cachedIntegrations = fresh
-      setInfo(fresh)
+      setInfo(await readIntegrations(true))
     } catch (error) {
       setProblem(String(error))
     } finally {
@@ -167,7 +183,7 @@ const colours = {
 export default function GeneralTab() {
   const {
     state: { appearance, config, batteryTitle },
-  } = useGlade()
+  } = useGlade(['appearance', 'config', 'batteryTitle'])
   const integration = useIntegrations()
   const [hex, setHex] = useState(appearance.customAccent)
   useEffect(() => setHex(appearance.customAccent), [appearance.customAccent])
@@ -193,7 +209,10 @@ export default function GeneralTab() {
                   {(mode === 'system' ? ['light', 'dark'] : [mode]).map((theme) => (
                     <span key={theme} data-theme={theme} className="flex flex-1 bg-(--bg-canvas)">
                       <span className="w-1/4 bg-(--bg-sidebar) border-r border-(--border-subtle) p-1">
-                        <span className="block h-1.5 rounded bg-(--accent)" />
+                        <span
+                          className="block h-1.5 rounded"
+                          style={{ background: 'var(--preview-accent, var(--accent))' }}
+                        />
                       </span>
                       <span className="flex-1 p-2">
                         <span className="block h-1 w-2/3 bg-(--text-secondary) rounded" />
@@ -210,22 +229,32 @@ export default function GeneralTab() {
         <Row label="Accent">
           <div className="flex gap-3 flex-wrap">
             {Object.entries({ ...colours, custom: appearance.customAccent }).map(
-              ([accent, colour]) => (
-                <button
-                  key={accent}
-                  className="rounded-full! p-0! min-h-0! size-6 text-white! aria-pressed:ring-2 aria-pressed:ring-offset-2 ring-offset-(--bg-surface)"
-                  style={{ background: colour, '--tw-ring-color': colour } as React.CSSProperties}
-                  title={accent[0].toUpperCase() + accent.slice(1)}
-                  aria-pressed={accent === appearance.accent}
-                  onClick={() => glade.call('settings.updateAppearance', { accent })}
-                >
-                  {appearance.accent === accent ? (
-                    <Check />
-                  ) : accent === 'custom' ? (
-                    <Pipette />
-                  ) : null}
-                </button>
-              ),
+              ([accent, colour]) => {
+                const lightSwatch =
+                  /^#[a-f0-9]{6}$/i.test(colour) &&
+                  [1, 3, 5]
+                    .map((i, idx) => parseInt(colour.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][idx])
+                    .reduce((a, b) => a + b, 0) > 148
+                return (
+                  <button
+                    key={accent}
+                    className={
+                      'rounded-full! p-0! min-h-0! size-6 aria-pressed:ring-2 aria-pressed:ring-offset-2 ring-offset-(--bg-surface) ' +
+                      (lightSwatch ? 'text-[#101012]!' : 'text-white!')
+                    }
+                    style={{ background: colour, '--tw-ring-color': colour } as React.CSSProperties}
+                    title={accent[0].toUpperCase() + accent.slice(1)}
+                    aria-pressed={accent === appearance.accent}
+                    onClick={() => glade.call('settings.updateAppearance', { accent })}
+                  >
+                    {appearance.accent === accent ? (
+                      <Check />
+                    ) : accent === 'custom' ? (
+                      <Pipette />
+                    ) : null}
+                  </button>
+                )
+              },
             )}
           </div>
         </Row>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Bookmark, CheckCircle2, Folder, TriangleAlert } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { AssistantMessageDTO, StorageAdviceDTO } from '../../bridge/types'
@@ -14,8 +14,14 @@ const adviceLabels = {
   rejected: 'Refused',
 }
 
+function useFindingsById() {
+  const { state: { scan } } = useGlade(['scan'])
+  return useMemo(() => new Map(scan?.findings.map(item => [item.id, item])), [scan])
+}
+
 export function AdviceCard({ advice, text }: { advice: StorageAdviceDTO; text: string }) {
-  const { state, navigate } = useGlade()
+  const { state, navigate } = useGlade(['assistant'])
+  const findingsById = useFindingsById()
   function reveal(id: string) {
     navigate('storage')
     window.__gladeDispatch?.({ type: 'command', name: 'revealFinding', payload: { id } })
@@ -33,7 +39,7 @@ export function AdviceCard({ advice, text }: { advice: StorageAdviceDTO; text: s
               <span className="pill">{notes.length}</span>
             </div>
             {notes.map(({ id, why }, index) => {
-              const finding = state.scan?.findings.find((item) => item.id === id)
+              const finding = findingsById.get(id)
               return (
                 <div key={index} className="row my-1">
                   <button className="max-w-[48%]" disabled={!finding} onClick={() => reveal(id)}>
@@ -59,7 +65,8 @@ export function AdviceCard({ advice, text }: { advice: StorageAdviceDTO; text: s
 }
 
 export function RemovalProposalCard({ message }: MessageProps) {
-  const { state, open, notify, modal } = useGlade()
+  const { state, open, notify, modal } = useGlade(['assistant', 'cleanState'])
+  const findingsById = useFindingsById()
   const reviewing = useRef(false)
   useEffect(() => {
     if (reviewing.current && modal !== 'clean') {
@@ -126,7 +133,7 @@ export function RemovalProposalCard({ message }: MessageProps) {
         </div>
       )}
       {items.map((item) => {
-        const finding = state.scan?.findings.find((finding) => finding.id === item.id)
+        const finding = findingsById.get(item.id)
         const removed = outcome?.removed[item.id]
         const stayed = outcome?.stayed[item.id]
         const uninstaller = item.currentAction === 'openUninstaller'
@@ -226,7 +233,7 @@ export function RemovalProposalCard({ message }: MessageProps) {
 export function ActionPolicyCard({ message }: MessageProps) {
   const {
     state: { assistant },
-  } = useGlade()
+  } = useGlade(['assistant'])
   const card = message.actions
   if (!card) return null
   const messageId = message.id
@@ -314,7 +321,7 @@ export function ActionPolicyCard({ message }: MessageProps) {
 }
 
 export function SuggestedNoteBanner({ message }: MessageProps) {
-  const { notify } = useGlade()
+  const { notify } = useGlade([])
   async function resolve(keep: boolean) {
     const { error } = await glade.call('assistant.resolveSuggestedNote', {
       messageId: message.id,
@@ -341,7 +348,7 @@ export function SuggestedNoteBanner({ message }: MessageProps) {
 }
 
 export function LittleSnitchFileActions({ message }: MessageProps) {
-  const { notify } = useGlade()
+  const { notify } = useGlade([])
   if (!message.hasRulesFile && !message.offersCleanedBackup) return null
   return (
     <div className="row flex-wrap">

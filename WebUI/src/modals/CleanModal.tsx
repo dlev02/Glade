@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Lock, Trash2, TriangleAlert, Zap } from 'lucide-react'
 import { glade, useGlade } from '../bridge/client'
 import type { FindingDTO, ReceiptDTO } from '../bridge/types'
@@ -8,7 +8,7 @@ import { FindingIcon } from '../screens/storage/StorageInspector'
 import { bytes, number } from '../utils/format'
 
 function Review({ items }: { items: FindingDTO[] }) {
-  const { state } = useGlade()
+  const { state } = useGlade(['cleanSelection'])
   const { immediateBytes, trashBytes } = state.cleanSelection
   const permanent = items.filter(item => item.recovery === 'permanent')
   return (
@@ -90,7 +90,7 @@ function Summary({ receipt }: { receipt: ReceiptDTO }) {
 }
 
 export default function CleanModal() {
-  const { state, close, payload } = useGlade()
+  const { state, close, payload } = useGlade(['scan', 'scanState', 'cleanSelection', 'cleanState', 'receipts'])
   const { cleanState, cleanSelection, scan } = state
   const { status, done, total, receiptID } = cleanState
   const { cleanItemIDs, immediateBytes, hasFocus } = cleanSelection
@@ -98,7 +98,7 @@ export default function CleanModal() {
   const [error, setError] = useState('')
   const busy = pending || status === 'cleaning'
   const receipt = state.receipts.find(receipt => receipt.id === receiptID && !receipt.dryRun)
-  const byId = new Map(scan?.findings.map(item => [item.id, item]))
+  const byId = useMemo(() => new Map(scan?.findings.map(item => [item.id, item])), [scan])
   const items = cleanItemIDs.map(id => byId.get(id)).filter(item => item !== undefined)
 
   // The RPC can finish before the focused selection reaches the web view.
@@ -136,27 +136,35 @@ export default function CleanModal() {
   const titles = {
     idle: ready && items.every(item => item.isApp)
       ? items.length === 1 ? 'Uninstall ' + items[0].title + '?' : 'Uninstall ' + number(items.length) + ' apps?'
-      : 'Review clean',
+      : 'Review Clean',
     cleaning: 'Freeing up space…',
     finished: 'Clean finished',
     failed: 'Couldn’t finish cleaning',
   }
 
   return (
-    <Modal title={titles[status]} width={560} close={dismiss}>
+    <Modal
+      title={titles[status]}
+      width={560}
+      close={dismiss}
+      footer={
+        status === 'idle' ? (
+          <footer>
+            <button data-focus disabled={busy} onClick={dismiss}>Cancel</button>
+            <button className="primary" disabled={busy || !ready} onClick={() => submit(false)}>
+              {ready ? action : 'Free Up'}
+            </button>
+          </footer>
+        ) : (status === 'failed' || status === 'finished') ? (
+          <footer><button className="primary" disabled={busy} onClick={dismiss}>Done</button></footer>
+        ) : undefined
+      }
+    >
       <div className="tabular-nums [overflow-wrap:anywhere]">
         {status === 'idle' && (
-          <>
-            {ready ? <Review items={items} /> : (
-              <p className="sub">{waiting ? 'Preparing selection…' : 'No items available to clean.'}</p>
-            )}
-            <footer>
-              <button data-focus disabled={busy} onClick={dismiss}>Cancel</button>
-              <button className="primary" disabled={busy || !ready} onClick={() => submit(false)}>
-                {ready ? action : 'Free Up'}
-              </button>
-            </footer>
-          </>
+          ready ? <Review items={items} /> : (
+            <p className="sub">{waiting ? 'Preparing selection…' : 'No items available to clean.'}</p>
+          )
         )}
         {status === 'cleaning' && (
           <div role="status">
@@ -169,9 +177,6 @@ export default function CleanModal() {
         )}
         {status === 'failed' && <p role="alert" className="danger">{cleanState.error || 'The clean failed.'}</p>}
         {status === 'finished' && (receipt ? <Summary receipt={receipt} /> : <p>Receipt unavailable.</p>)}
-        {(status === 'failed' || status === 'finished') && (
-          <footer><button className="primary" disabled={busy} onClick={dismiss}>Done</button></footer>
-        )}
         {error && <p role="alert" className="danger mt-2">{error}</p>}
       </div>
     </Modal>

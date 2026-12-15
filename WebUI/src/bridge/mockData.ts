@@ -31,12 +31,12 @@ const families: CategoryFamily[] = [
   'files',
   'system',
 ]
-const segments = [...families, 'other' as const].map((id, i) => ({
+const segments = [...families, ...(['installedApps', 'macos', 'personal', 'other'] as const)].map((id, i) => ({
   id,
-  title: ['Developer', 'Simulators', 'Agents', 'AI Models', 'Apps', 'Files & Media', 'System', 'Other'][
+  title: ['Developer', 'Simulators', 'Agents', 'AI Models', 'Apps', 'Files & Media', 'System', 'Installed Apps', 'macOS', 'Personal Files', 'Other'][
     i
   ],
-  bytes: [228, 98, 74, 122, 103, 171, 62, 118.2][i] * gb,
+  bytes: [32, 25, 9, 16, 12, 8, 4, 148, 32, 572, 118.2][i] * gb,
 }))
 const apps: AppUsageDTO[] = ['Safari', 'Xcode', 'Figma', 'Slack', 'Music', 'WindowServer'].map(
   (name, i) => ({
@@ -257,6 +257,8 @@ const s: AppStateSnapshot = {
     })),
   },
   cleanSelection: {
+    selectedIDs: ['developer', 'simulators'],
+    overrideIDs: [],
     count: 2,
     selectedBytes: 57 * gb,
     immediateBytes: 57 * gb,
@@ -548,7 +550,7 @@ const usage: UsageSnapshotDTO = {
   state: { status: 'idle', done: 0, total: 3 },
   volume: disk,
   unmeasuredBytes: 118.2 * gb,
-  areas: families.map((id, i) => ({
+  areas: segments.slice(0, -1).map(({ id }, i) => ({
     id,
     title: segments[i].title,
     path: '/Library/' + id,
@@ -578,6 +580,10 @@ const usage: UsageSnapshotDTO = {
     ]),
   ),
 }
+const sampleRun = {
+  id: 'preview', date: date(12), purpose: 'Storage advice', provider: 'codex',
+  providerName: 'Codex', duration: 2.4, rejected: [], proactive: false,
+}
 const integrations: SystemIntegrationsDTO = {
   loginItemAvailable: true,
   loginItemEnabled: false,
@@ -589,6 +595,8 @@ const integrations: SystemIntegrationsDTO = {
   appBuild: '1',
   repositoryURL: '',
 }
+let focusedIDs: Set<string> | undefined
+
 function emit() {
   window.__gladeDispatch?.({ type: 'state', payload: structuredClone(s) })
 }
@@ -621,7 +629,8 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
       return structuredClone(s)
     case 'nav.setSection':
       s.section = p.section as SectionId
-      break
+      window.__gladeDispatch?.({ type: 'patch', payload: { section: s.section } })
+      return result
     case 'storage.scan':
       s.scanState = { status: 'scanning', done: 3, total: 7, activityTitle: 'Measuring caches…' }
       later(() => (s.scanState.status = 'idle'))
@@ -631,18 +640,26 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
       break
     case 'storage.setLevel':
     case 'storage.resetSelection':
+      s.cleanSelection.overrideIDs = []
       if (p.level) s.config.level = p.level as typeof s.config.level
       s.scan?.findings.forEach(
         (f, i) => (f.selected = i < { careful: 2, balanced: 3, aggressive: 5 }[s.config.level]),
       )
       break
     case 'storage.focusClean':
-    case 'storage.setSelected':
-      s.scan?.findings.forEach((f) => {
-        if ((p.ids as string[]).includes(f.id)) f.selected = p.selected !== false
-        else if (method === 'storage.focusClean') f.selected = false
+      focusedIDs = new Set(p.ids as string[])
+      break
+    case 'storage.endCleanFocus':
+      focusedIDs = undefined
+      break
+    case 'storage.setSelected': {
+      const ids = new Set(p.ids as string[])
+      s.cleanSelection.overrideIDs = [...new Set([...s.cleanSelection.overrideIDs, ...ids])]
+      s.scan?.findings.forEach(f => {
+        if (ids.has(f.id)) f.selected = p.selected === true
       })
       break
+    }
     case 'usage.open':
     case 'usage.cleanClosed':
       return structuredClone(usage)
@@ -820,8 +837,15 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
         })
       })
       break
-    case 'assistant.loadRuns':
-      return { runs: [] }
+    case 'assistant.listRuns':
+      return { runs: [sampleRun] }
+    case 'assistant.getRun':
+      return { run: p.id === sampleRun.id ? {
+        ...sampleRun,
+        system: 'Explain storage use in plain language.',
+        prompt: 'What can I safely free up?',
+        reply: 'Review the selected caches in Storage.',
+      } : null }
     case 'settings.getSystemIntegrations':
       return integrations
     case 'settings.updateAppearance':
@@ -851,13 +875,19 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
     case 'system.showInFinder':
       throw Error('Finder is available in the Mac app.')
   }
-  const selected = s.scan?.findings.filter((f) => f.selected) ?? []
+  const selected = s.scan?.findings.filter(f => focusedIDs?.has(f.id) ?? f.selected) ?? []
   const c = s.cleanSelection
+  c.hasFocus = !!focusedIDs
+  c.selectedIDs = selected.map(f => f.id)
+  c.hasManualChoices = c.overrideIDs.length > 0
   c.count = selected.length
-  c.cleanItemIDs = selected.map((f) => f.id)
+  c.cleanItemIDs = c.selectedIDs
   c.selectedBytes = selected.reduce((n, f) => n + f.bytes, 0)
   c.trashBytes = selected.reduce((n, f) => n + (f.goesToTrash ? f.bytes : 0), 0)
   c.immediateBytes = c.selectedBytes - c.trashBytes
-  emit()
+  if (method === 'storage.setSelected' || method === 'storage.resetSelection' ||
+      method === 'storage.focusClean' || method === 'storage.endCleanFocus') {
+    window.__gladeDispatch?.({ type: 'patch', payload: { cleanSelection: structuredClone(c) } })
+  } else emit()
   return result
 }

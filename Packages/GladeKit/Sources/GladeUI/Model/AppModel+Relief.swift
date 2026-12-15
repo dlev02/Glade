@@ -34,10 +34,6 @@ extension AppModel {
     openRelief()
   }
 
-  public func isChosen(_ action: ReliefPlan.Action) -> Bool {
-    relief?.chosen.contains(action.id) ?? false
-  }
-
   public func setChosen(_ action: ReliefPlan.Action, _ chosen: Bool) {
     guard var session = relief, session.step == .confirm else { return }
     if chosen { session.chosen.insert(action.id) } else { session.chosen.remove(action.id) }

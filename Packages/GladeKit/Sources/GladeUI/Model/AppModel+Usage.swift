@@ -6,9 +6,12 @@ extension AppModel {
   public var isMeasuringUsage: Bool { usageState != .idle }
 
   /// Shows the last measurement if there is one, and measures when there isn't.
-  public func openUsage() {
+  public func openUsage() async {
     guard !isMeasuringUsage else { return }
-    if usage == nil, !isDemo { usage = DiskUsageMeter.loadLast() }
+    if usage == nil, !isDemo {
+      let saved = await Task.detached(priority: .userInitiated) { DiskUsageMeter.loadLast() }.value
+      if usage == nil, let saved { usage = saved }
+    }
     if usage == nil { measureUsage() }
   }
 
@@ -37,7 +40,7 @@ extension AppModel {
       }
       guard let self else { return }
       if let result {
-        DiskUsageMeter.save(result)
+        Task { await PersistenceWriter.shared.saveUsage(result) }
         self.usage = result
       }
       self.usagePartial = []

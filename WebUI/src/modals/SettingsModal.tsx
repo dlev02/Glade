@@ -44,7 +44,7 @@ const settingsIndex: { title: string; tab: string; keywords: string }[] = [
 ]
 
 export default function SettingsModal() {
-  const { payload, close } = useGlade()
+  const { payload, close } = useGlade([])
   const initial = (payload as { tab?: string })?.tab ?? 'general'
   const [tab, setTab] = useState(initial)
   const [query, setQuery] = useState('')

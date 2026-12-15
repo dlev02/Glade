@@ -5,10 +5,10 @@ import { glade, useGlade } from '../../bridge/client'
 import type { UsageNodeDTO, UsageSnapshotDTO } from '../../bridge/types'
 import { bytes } from '../../utils/format'
 export default function DiskUsageModal() {
-  const { close, open, navigate } = useGlade()
+  const { close, open, navigate } = useGlade([])
   const [data, set] = useState<UsageSnapshotDTO>()
   const [error, fail] = useState('')
-  const [expanded, toggle] = useState<string[]>([])
+  const [expanded, toggle] = useState(() => new Set<string>())
   const menu = useMenu()
   const measuring = data?.state.status === 'measuring'
   useEffect(() => {
@@ -30,7 +30,7 @@ export default function DiskUsageModal() {
   }, [measuring ? data : undefined])
   function row(n: UsageNodeDTO, depth = 0, total = data?.volume?.usedBytes || 1): React.ReactNode {
     const a = data?.actionsByNodeId[n.id],
-      expandedNow = expanded.includes(n.id),
+      expandedNow = expanded.has(n.id),
       path = n.path
     const trash =
       path && a?.removalAllowed
@@ -49,7 +49,7 @@ export default function DiskUsageModal() {
           }
         : undefined
     const finding = a?.listedFindingId || app
-    const actions = {
+    const actions = () => ({
       'Move to Trash…': !app && trash,
       'Uninstall…': uninstall,
       'Open Uninstaller':
@@ -63,7 +63,7 @@ export default function DiskUsageModal() {
         }),
       'Show in Finder': path && (() => glade.call('system.showInFinder', { paths: [path] })),
       'Copy Path': path && (() => glade.call('system.copyText', { text: path })),
-    }
+    })
     return (
       <div key={n.id}>
         <div
@@ -74,12 +74,17 @@ export default function DiskUsageModal() {
           }}
           className="row hoverable border-b border-[var(--border-subtle)] py-2"
           style={{ paddingLeft: depth * 15 }}
-          onContextMenu={(e) => menu.show(e, actions)}
+          onContextMenu={(e) => menu.show(e, actions())}
         >
           <button
             className="plain min-w-0 grow !justify-start"
             onClick={() =>
-              toggle(expandedNow ? expanded.filter((i) => i !== n.id) : [...expanded, n.id])
+              toggle(previous => {
+                const next = new Set(previous)
+                if (next.has(n.id)) next.delete(n.id)
+                else next.add(n.id)
+                return next
+              })
             }
           >
             <ChevronRight
@@ -99,7 +104,7 @@ export default function DiskUsageModal() {
             />
           </div>
           <b className="w-20 text-right">{bytes(n.bytes)}</b>
-          <button title="Actions" className="icon" onClick={(e) => menu.show(e, actions)}>
+          <button title="Actions" className="icon" onClick={(e) => menu.show(e, actions())}>
             <Ellipsis />
           </button>
         </div>
@@ -115,8 +120,29 @@ export default function DiskUsageModal() {
     )
   }
   return (
-    <Modal title={'What’s on ' + (data?.volume?.name ?? 'this disk')} width={800} close={close}>
-      {error && <p className="danger">{error}</p>}
+    <Modal
+      title={'What’s on ' + (data?.volume?.name ?? 'this disk')}
+      width={800}
+      close={close}
+      footer={
+        <footer>
+          <button
+            onClick={async () => {
+              if (measuring) {
+                await glade.call('usage.cancel')
+                set({ ...data, state: { ...data.state, status: 'idle' } })
+              } else set(await glade.call('usage.measure'))
+            }}
+          >
+            {measuring ? 'Stop' : 'Measure Again'}
+          </button>
+          <button className="primary" onClick={close}>
+            Done
+          </button>
+        </footer>
+      }
+    >
+      {error && <p className="danger mb-2">{error}</p>}
       {measuring && (
         <ProgressBar
           className="mb-3"
@@ -125,27 +151,10 @@ export default function DiskUsageModal() {
           label="Measuring disk usage"
         />
       )}
-      <div className="max-h-[56vh] overflow-auto">
-        {data?.areas.map((n) => row(n))}
-        {!!data?.unmeasuredBytes && (
-          <p className="sub mt-3">Not measured · {bytes(data.unmeasuredBytes)}</p>
-        )}
-      </div>
-      <footer>
-        <button
-          onClick={async () => {
-            if (measuring) {
-              await glade.call('usage.cancel')
-              set({ ...data, state: { ...data.state, status: 'idle' } })
-            } else set(await glade.call('usage.measure'))
-          }}
-        >
-          {measuring ? 'Stop' : 'Measure Again'}
-        </button>
-        <button className="primary" onClick={close}>
-          Done
-        </button>
-      </footer>
+      {data?.areas.map((n) => row(n))}
+      {!!data?.unmeasuredBytes && (
+        <p className="sub mt-3">Not measured · {bytes(data.unmeasuredBytes)}</p>
+      )}
       {menu.popup}
     </Modal>
   )

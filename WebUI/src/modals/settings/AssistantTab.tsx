@@ -80,7 +80,7 @@ export function EffortSelect({
     state: {
       config: { assistant },
     },
-  } = useGlade()
+  } = useGlade(['config', 'assistant'])
   const key = deep ? 'deepEfforts' : 'efforts'
   const value = assistant[key][provider.id] ?? assistant.efforts[provider.id] ?? assistant.effort
   return (
@@ -101,7 +101,7 @@ function ModelFields({ provider, deep = false }: { provider: Provider; deep?: bo
     state: {
       config: { assistant },
     },
-  } = useGlade()
+  } = useGlade(['config', 'assistant'])
   const list = useId()
   const key = deep ? 'deepModels' : 'models'
   const saved = assistant[key][provider.id] ?? ''
@@ -153,7 +153,7 @@ export default function AssistantTab() {
       config,
       assistant: { providers, activeProviderID },
     },
-  } = useGlade()
+  } = useGlade(['config', 'assistant'])
   const preferences = config.assistant
   const [draft, setDraft] = useState('')
   const [problem, setProblem] = useState<string | null>()

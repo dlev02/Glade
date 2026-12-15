@@ -91,7 +91,7 @@ export default function AlertsTab() {
         />
         <Notifications />
       </Group>
-      <fieldset disabled={!automation.enabled} className="disabled:opacity-60">
+      <fieldset disabled={!automation.enabled}>
         <Group title="Storage">
           <Toggle
             label="Free space below"
@@ -147,7 +147,7 @@ export default function AlertsTab() {
                 value={enabled}
                 onChange={(value) => update({ [kind + 'Alerts']: value })}
               >
-                <fieldset className="row disabled:opacity-60" disabled={!enabled}>
+                <fieldset className="row" disabled={!enabled}>
                   <Threshold
                     title={title + ' threshold'}
                     disabled={!automation.enabled || !enabled}

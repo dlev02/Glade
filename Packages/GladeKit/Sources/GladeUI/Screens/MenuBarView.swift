@@ -92,7 +92,7 @@ struct MenuBarView: View {
     .padding(Metrics.l)
     .frame(width: 344)
     .monospacedDigit()
-    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x161618)) : Color(nsColor: NSColor(hex: 0xF8F8F7)))
+    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x111112)) : Color(nsColor: NSColor(hex: 0xF7F7F5)))
     .fixedSize(horizontal: false, vertical: true)
     .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: suggestion?.id)
     .onAppear { model.surfaceAppeared(detail: true) }
@@ -132,7 +132,7 @@ struct MenuBarView: View {
       graphics
     }
     .fixedSize(horizontal: false, vertical: true)
-    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x1E1E22)) : Color.white, in: .rect(cornerRadius: 11))
+    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x1C1C1F)) : Color.white, in: .rect(cornerRadius: 11))
     .overlay {
       RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.12), lineWidth: 1 / scale)
     }

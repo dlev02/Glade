@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
 import { ChevronRight, HardDrive, Lock, ScanSearch, Sparkles } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { FindingDTO } from '../../bridge/types'
 import { ProgressBar, Segmented, useMenu } from '../../components/UI'
 import { bytes, number, percent } from '../../utils/format'
 import { FindingIcon, Recovery, Uninstaller } from './StorageInspector'
-import { combinedBytes, highlight, selectable, setChecked, useHighlights, useStorageActions } from './storageSelection'
+import { combinedBytes, highlight, selectable, setChecked, useChecked, useHighlights, useStorageActions } from './storageSelection'
 
 const scopes = ['ready', 'everything', 'review'] as const
 type Scope = typeof scopes[number]
@@ -25,7 +25,8 @@ function ordered(items: FindingDTO[]) {
     const days = Math.floor((now - Date.parse(item.lastUsed)) / 86400000)
     return item.bytes * Math.min(12, Math.max(0.25, days / 30))
   }
-  items.sort((first, second) => priority(second) - priority(first) || first.title.localeCompare(second.title))
+  const scores = new Map(items.map(item => [item, priority(item)]))
+  items.sort((first, second) => scores.get(second)! - scores.get(first)! || first.title.localeCompare(second.title))
   const ids = new Set(items.map(item => item.id))
   const children = new Map<string, FindingDTO[]>()
   const roots: FindingDTO[] = []
@@ -64,12 +65,12 @@ function grouped(items: FindingDTO[], scope: Scope, query: string) {
     rows: ordered(findings),
     choices: findings.filter(selectable),
     total: combinedBytes(findings),
-    checked: combinedBytes(findings.filter(item => item.selected)),
+    findings,
   })).sort((first, second) => second.total - first.total || first.first.categoryTitle.localeCompare(second.first.categoryTitle))
 }
 
-function GroupCheck({ items, title }: { items: FindingDTO[]; title: string }) {
-  const count = items.filter(item => item.selected).length
+function GroupCheck({ items, title, checked }: { items: FindingDTO[]; title: string; checked: Set<string> }) {
+  const count = items.filter(item => checked.has(item.id)).length
   return (
     <label className="check-hit" onClick={event => event.stopPropagation()}>
       <input
@@ -87,7 +88,7 @@ function GroupCheck({ items, title }: { items: FindingDTO[]; title: string }) {
 }
 
 function ScanCard() {
-  const { state } = useGlade()
+  const { state } = useGlade(['scanState', 'snapshot'])
   const { status, done, total, activityTitle, activityBytes } = state.scanState
   const deepScan = () => glade.call('storage.scan', { deep: true })
   if (status === 'scanning') {
@@ -116,7 +117,7 @@ function ScanCard() {
         {state.snapshot && <p className="sub mt-1 tabular-nums">{bytes(state.snapshot.disk.availableBytes)} available</p>}
         <div className="row mt-5 flex-wrap justify-center">
           <button className="primary" onClick={() => glade.call('storage.scan')}>Scan Storage</button>
-          <button onClick={deepScan}>Scan Including Duplicates</button>
+          <button onClick={deepScan}>Deep Scan</button>
         </div>
       </div>
     </section>
@@ -124,7 +125,7 @@ function ScanCard() {
 }
 
 function CleanBar() {
-  const { state, open } = useGlade()
+  const { state, open } = useGlade(['cleanSelection', 'cleanState'])
   const { count, immediateBytes, trashBytes } = state.cleanSelection
   const title = immediateBytes ? 'Free Up ' + bytes(immediateBytes)
     : trashBytes ? 'Move ' + number(count) + (count === 1 ? ' Item' : ' Items') + ' to Trash…' : 'Free Up'
@@ -149,8 +150,8 @@ function CleanBar() {
 }
 
 export default function StorageScreen() {
-  const { state, command, notify } = useGlade()
-  const { scan, assistant, cleanSelection } = state
+  const { state, command, notify } = useGlade(['scan', 'assistant', 'scanState', 'demo', 'config'])
+  const { scan, assistant } = state
   const { advice } = assistant
   const provider = assistant.providers.find(provider => provider.id === assistant.activeProviderID)
   const thinking = assistant.state.status === 'thinking'
@@ -161,11 +162,14 @@ export default function StorageScreen() {
   const search = useRef<HTMLInputElement>(null)
   const anchor = useRef('')
   const selected = useHighlights()
+  const { checked, overrides } = useChecked()
   const menu = useMenu()
   const { busy, review, pathActions } = useStorageActions()
   const groups = useMemo(() => grouped(scan?.findings ?? [], scope, query), [scan, scope, query])
-  const visible = groups.flatMap(group => collapsed.has(group.first.category) ? [] : group.rows.map(row => row.item))
-  const chosen = visible.filter(item => selected.has(item.id))
+  const totals = useMemo(() => groups.map(group =>
+    combinedBytes(group.findings.filter(item => checked.has(item.id)))), [groups, checked])
+  const visible = useMemo(() => groups.flatMap(group => collapsed.has(group.first.category) ? [] : group.rows.map(row => row.item)), [groups, collapsed])
+  const chosen = useMemo(() => visible.filter(item => selected.has(item.id)), [visible, selected])
   const byId = useMemo(() => new Map(scan?.findings.map(item => [item.id, item])), [scan])
   const scanning = state.scanState.status === 'scanning'
 
@@ -218,6 +222,9 @@ export default function StorageScreen() {
     }
   }, [command, !!scan, scanning])
 
+  const handlers = useRef({ choose, context, keyDown })
+  useLayoutEffect(() => { handlers.current = { choose, context, keyDown } })
+
   if (!scan || scanning) return <ScanCard />
 
   function choose(event: MouseEvent, item: FindingDTO) {
@@ -245,8 +252,8 @@ export default function StorageScreen() {
     const verb = choices.every(item => item.isApp) ? 'Uninstall…'
       : choices.every(item => item.goesToTrash) ? 'Move to Trash…' : 'Free Up…'
     menu.show(event, {
-      Select: choices.some(item => !item.selected) && (() => setChecked(choices, true)),
-      Deselect: choices.some(item => item.selected) && (() => setChecked(choices, false)),
+      Select: choices.some(item => !checked.has(item.id)) && (() => setChecked(choices, true)),
+      Deselect: choices.some(item => checked.has(item.id)) && (() => setChecked(choices, false)),
       [verb]: !busy && choices.length > 0 && (() => review(choices)),
       'Open Uninstaller': items.length === 1 && item.hasOwnUninstaller && !!item.app?.uninstaller &&
         (() => glade.call('storage.openUninstaller', { id: item.id })),
@@ -254,9 +261,18 @@ export default function StorageScreen() {
     })
   }
 
-  function inspect() {
-    if (!document.querySelector('.shell.inspect')) {
-      window.__gladeDispatch?.({ type: 'command', name: 'toggleInspector' })
+  function keyDown(event: KeyboardEvent, item: FindingDTO) {
+    if (event.target !== event.currentTarget || busy || menu.popup) return
+    const items = selected.has(item.id) ? chosen : [item]
+    if (event.key === 'Enter') {
+      highlight([item.id])
+      inspect()
+    } else if (event.key === ' ') {
+      event.preventDefault()
+      setChecked(items, items.some(item => selectable(item) && !checked.has(item.id)))
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      if (!event.repeat) void review(items)
     }
   }
 
@@ -274,7 +290,7 @@ export default function StorageScreen() {
             value={state.config.level}
             onChange={level => glade.call('storage.setLevel', { level })}
           />
-          {cleanSelection.hasManualChoices && (
+          {overrides.size > 0 && (
             <button className="plain" onClick={() => glade.call('storage.resetSelection')}>Reset choices</button>
           )}
         </div>
@@ -310,14 +326,15 @@ export default function StorageScreen() {
       )}
       {!groups.length && <p className="empty">{query.trim() ? 'No matching items' : scope === 'ready'
         ? 'Nothing to free right now' : scope === 'review' ? 'Nothing to review' : 'Nothing found'}</p>}
-      {groups.map(({ first, rows, choices, total, checked }) => {
+      {groups.map(({ first, rows, choices, total }, index) => {
+        const included = totals[index]
         const folded = collapsed.has(first.category)
         return (
           <section key={first.category} className="overflow-hidden rounded-xl border border-(--border-subtle) bg-(--bg-surface)">
             <div className="row bg-(--bg-hover) px-4 py-2">
-              <GroupCheck items={choices} title={first.categoryTitle} />
-              <button className="plain min-w-0 grow" aria-expanded={!folded}
-                style={{ padding: 0, justifyContent: 'start', fontSize: 13 }}
+              <GroupCheck items={choices} checked={checked} title={first.categoryTitle} />
+              <button className="plain min-w-0 grow !px-2 !py-1" aria-expanded={!folded}
+                style={{ justifyContent: 'start', fontSize: 13 }}
                 onClick={() => {
                   const next = new Set(collapsed)
                   if (folded) next.delete(first.category)
@@ -328,67 +345,19 @@ export default function StorageScreen() {
                 <i className="dot" style={{ color: 'var(--' + first.family + ')' }} />
                 <strong className="truncate">{first.categoryTitle}</strong>
               </button>
-              <span className="sub shrink-0" title={percent(total ? 100 * checked / total : 0) + ' selected'}>
-                {bytes(checked)} selected
+              <span className="sub shrink-0" title={percent(total ? 100 * included / total : 0) + ' selected'}>
+                {bytes(included)} selected
               </span>
               <strong className="w-[72px] shrink-0 text-right">{bytes(total)}</strong>
             </div>
-            {!folded && rows.map(({ item, depth }) => {
-              const active = selected.has(item.id)
-              const subtitle = [item.isAppOpen ? 'Open now' : item.lastUsedText, item.locationText].filter(Boolean).join(' · ')
-              return (
-                <div
-                  key={item.id}
-                  id={'finding-' + item.id}
-                  role="group"
-                  aria-label={item.title}
-                  tabIndex={0}
-                  title={item.paths.join('\n')}
-                  className="row hoverable scroll-mb-24 border-t border-(--border-subtle) px-4 py-2"
-                  style={{ background: active ? 'var(--accent-soft)' : undefined }}
-                  onClick={event => choose(event, item)}
-                  onContextMenu={event => context(event, item)}
-                  onDoubleClick={inspect}
-                  onKeyDown={event => {
-                    if (event.target !== event.currentTarget || busy || menu.popup) return
-                    const items = active ? chosen : [item]
-                    if (event.key === 'Enter') {
-                      highlight([item.id])
-                      inspect()
-                    } else if (event.key === ' ') {
-                      event.preventDefault()
-                      setChecked(items, items.some(item => selectable(item) && !item.selected))
-                    } else if (event.key === 'Delete' || event.key === 'Backspace') {
-                      event.preventDefault()
-                      if (!event.repeat) void review(items)
-                    }
-                  }}
-                >
-                  {selectable(item) ? (
-                    <label className="check-hit" onClick={event => event.stopPropagation()}>
-                      <input type="checkbox" checked={item.selected} aria-label={'Include ' + item.title}
-                        onChange={event => setChecked([item], event.target.checked)} />
-                    </label>
-                  ) : (
-                    <span className="muted w-[34px] -ml-2 flex items-center justify-center shrink-0" title={item.blockers[0]?.detail}><Lock style={{ width: 13 }} /></span>
-                  )}
-                  <div className="row grow" style={{ paddingLeft: depth * 16 }}>
-                    <FindingIcon item={item} />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{item.title}</p>
-                      {subtitle && <p className="sub truncate">{subtitle}</p>}
-                      {!item.hasOwnUninstaller && (
-                        <div className="mt-1 @min-[520px]:hidden"><Recovery item={item} /></div>
-                      )}
-                    </div>
-                  </div>
-                  {item.hasOwnUninstaller ? <Uninstaller item={item} /> : (
-                    <div className="hidden @min-[520px]:block"><Recovery item={item} /></div>
-                  )}
-                  <span className="w-[72px] shrink-0 text-right">{bytes(item.bytes)}</span>
-                </div>
-              )
-            })}
+            {!folded && (
+              <div className="finding-list">
+                {rows.map(({ item, depth }) => (
+                  <FindingRow key={item.id} item={item} depth={depth} handlers={handlers}
+                    checked={checked.has(item.id)} isHighlighted={selected.has(item.id)} />
+                ))}
+              </div>
+            )}
           </section>
         )
       })}
@@ -397,3 +366,63 @@ export default function StorageScreen() {
     </div>
   )
 }
+
+function inspect() {
+  if (!document.querySelector('.shell.inspect')) {
+    window.__gladeDispatch?.({ type: 'command', name: 'toggleInspector' })
+  }
+}
+
+type RowHandlers = {
+  choose: (event: MouseEvent, item: FindingDTO) => void
+  context: (event: MouseEvent, item: FindingDTO) => void
+  keyDown: (event: KeyboardEvent, item: FindingDTO) => void
+}
+
+const FindingRow = memo(function FindingRow({ item, depth, checked, isHighlighted, handlers }: {
+  item: FindingDTO
+  depth: number
+  checked: boolean
+  isHighlighted: boolean
+  handlers: RefObject<RowHandlers>
+}) {
+  const subtitle = [item.isAppOpen ? 'Open now' : item.lastUsedText, item.locationText].filter(Boolean).join(' · ')
+  return (
+    <div
+      id={'finding-' + item.id}
+      role="group"
+      aria-label={item.title}
+      tabIndex={0}
+      title={item.paths.join('\n')}
+      className="row hoverable scroll-mb-24 border-t border-(--border-subtle) px-4 py-2"
+      style={{ background: isHighlighted ? 'var(--accent-soft)' : undefined }}
+      onClick={event => handlers.current.choose(event, item)}
+      onContextMenu={event => handlers.current.context(event, item)}
+      onDoubleClick={inspect}
+      onKeyDown={event => handlers.current.keyDown(event, item)}
+    >
+      {selectable(item) ? (
+        <label className="check-hit" onClick={event => event.stopPropagation()}>
+          <input type="checkbox" checked={checked} aria-label={'Include ' + item.title}
+            onChange={event => setChecked([item], event.target.checked)} />
+        </label>
+      ) : (
+        <span className="muted w-[34px] -ml-2 flex items-center justify-center shrink-0" title={item.blockers[0]?.detail}><Lock style={{ width: 13 }} /></span>
+      )}
+      <div className="row grow">
+        <div className="row grow" style={{ paddingLeft: depth * 16 }}>
+          <FindingIcon item={item} />
+          <div className="min-w-0 grow flex flex-col @min-[520px]:flex-row @min-[520px]:items-center gap-1">
+            <div className="min-w-0 grow">
+              <p className="truncate font-medium">{item.title}</p>
+              {subtitle && <p className="sub truncate">{subtitle}</p>}
+            </div>
+            {!item.hasOwnUninstaller && <div className="shrink-0"><Recovery item={item} /></div>}
+          </div>
+        </div>
+        {item.hasOwnUninstaller && <Uninstaller item={item} />}
+      </div>
+      <span className="w-[72px] shrink-0 text-right">{bytes(item.bytes)}</span>
+    </div>
+  )
+})

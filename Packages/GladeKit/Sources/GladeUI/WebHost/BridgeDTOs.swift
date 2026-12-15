@@ -71,10 +71,16 @@ struct SentState: Equatable {
   var notificationsAllowed = false
   var locationStatus = ""
   var snapshotRevision = -1
+  var sentHistoryCount = 0
+  var sentHistoryFirstDate: Date?
+  var sentHistoryLastDate: Date?
   var appsRevision = -1
   var scanProgressRevision = -1
   var selectionRevision = -1
   var scanRevision = -1
+  var planRevision = -1
+  var usageRevision = -1
+  var trashEverything = false
   var diskUsedBytes: Int64?
   var receiptsRevision = -1
   var configRevision = -1
@@ -83,6 +89,7 @@ struct SentState: Equatable {
   var networkSetupAsked = false
   var speedTestEstimate: Int64?
   var networkLiveRevision = UUID()
+  var networkStatusRevision = UUID()
   var networkTestsRevision = UUID()
   var networkHistoryRevision = UUID()
   var littleSnitchRevision = UUID()
@@ -141,7 +148,21 @@ extension AppModel {
 
     if snapshotRevision != sent.snapshotRevision {
       patch.set("snapshot", NullableFields(value: snapshot.map(systemFields)))
-      patch.set("history", history.suffix(180).map(historyFields))
+      let tail = history.suffix(180)
+      let unchanged = tail.count == sent.sentHistoryCount &&
+        tail.first?.date == sent.sentHistoryFirstDate &&
+        tail.last?.date == sent.sentHistoryLastDate
+      if !unchanged {
+        let appendedOne = sent.sentHistoryLastDate != nil &&
+          (tail.count == sent.sentHistoryCount + 1 || (tail.count == 180 && sent.sentHistoryCount == 180)) &&
+          tail.dropLast().last?.date == sent.sentHistoryLastDate &&
+          tail.last?.date != sent.sentHistoryLastDate
+        if appendedOne, let last = tail.last {
+          patch.set("historyAppend", historyFields(last))
+        } else {
+          patch.set("history", tail.map(historyFields))
+        }
+      }
     }
 
     let appsChanged = appsRevision != sent.appsRevision || configRevision != sent.configRevision
@@ -153,11 +174,14 @@ extension AppModel {
     }
 
     let diskBytes = (snapshot?.disk ?? scan?.volume)?.usedBytes
-    if selectionRevision != sent.selectionRevision || scanRevision != sent.scanRevision || diskBytes != sent.diskUsedBytes {
+    if scanRevision != sent.scanRevision || usageRevision != sent.usageRevision ||
+       hasFullDiskAccess != sent.hasFullDiskAccess || diskBytes != sent.diskUsedBytes {
       patch.set("storageSegments", storageSegmentFields)
     }
     if selectionRevision != sent.selectionRevision {
       patch.set("cleanSelection", selectionFields)
+    }
+    if scanRevision != sent.scanRevision || planRevision != sent.planRevision || config.trashEverything != sent.trashEverything {
       patch.set("scan", NullableFields(value: scan.map(scanFields)))
     }
     if scanProgressRevision != sent.scanProgressRevision {
@@ -195,11 +219,13 @@ extension AppModel {
     _ = (section, appearance, accent, customAccent, menuBarShowsFreeSpace, showsSetup, showsRelief,
          hasFullDiskAccess, notificationsAllowed, snapshot, history, apps, context, suggestions,
          simulators, alerts, scan, scanState, scanActivity, plan, cleanState, cleanFocus,
+         usage, systemVolumesBytes,
          receipts, relief, battery, network, providers, assistantState, advice, messages,
          conversationID, savedConversations, config, notesRevision, selectionRevision)
   }
 
   private func recordSent(dark: Bool, screen: String?, into sent: inout SentState) {
+    let wasInitialized = sent.initialized
     sent.initialized = true
     sent.section = section
     sent.batteryTitle = batteryTitle
@@ -215,10 +241,17 @@ extension AppModel {
     sent.notificationsAllowed = notificationsAllowed
     sent.locationStatus = webLocation
     sent.snapshotRevision = snapshotRevision
+    let tail = history.suffix(180)
+    sent.sentHistoryCount = tail.count
+    sent.sentHistoryFirstDate = tail.first?.date
+    sent.sentHistoryLastDate = tail.last?.date
     sent.appsRevision = appsRevision
     sent.scanProgressRevision = scanProgressRevision
     sent.selectionRevision = selectionRevision
     sent.scanRevision = scanRevision
+    sent.planRevision = planRevision
+    sent.usageRevision = usageRevision
+    sent.trashEverything = config.trashEverything
     sent.diskUsedBytes = (snapshot?.disk ?? scan?.volume)?.usedBytes
     sent.receiptsRevision = receiptsRevision
     sent.configRevision = configRevision
@@ -227,12 +260,15 @@ extension AppModel {
     sent.networkSetupAsked = networkSetupAsked
     sent.speedTestEstimate = speedTestEstimate
     sent.networkLiveRevision = network.liveRevision
+    sent.networkStatusRevision = network.statusRevision
     sent.networkTestsRevision = network.testsRevision
     sent.networkHistoryRevision = network.historyRevision
     sent.littleSnitchRevision = network.littleSnitchRevision
     sent.batteryLiveRevision = battery.liveRevision
     sent.batteryHistoryRevision = battery.historyRevision
-    sent.batterySleepsRevision = battery.sleepsRevision
+    if !wasInitialized || section == .battery {
+      sent.batterySleepsRevision = battery.sleepsRevision
+    }
     sent.batteryHasInitialEnergy = sent.batteryHasInitialEnergy || battery.hourEnergy != nil || section == .battery
     sent.demoKey = demoKey(screen: screen)
   }
@@ -255,7 +291,7 @@ extension AppModel {
     [
       "count": cleanItems.count, "selectedBytes": selectedBytes, "immediateBytes": immediateBytes,
       "trashBytes": trashBytes, "hasManualChoices": hasManualChoices, "hasFocus": cleanFocus != nil,
-      "cleanItemIDs": cleanItems.map(\.id),
+      "cleanItemIDs": cleanItems.map(\.id), "selectedIDs": tickedIDs, "overrideIDs": overrideIDs,
     ]
   }
 
@@ -305,13 +341,12 @@ extension AppModel {
   }
 
   private func appFields(_ a: AppUsage) -> Fields {
-    let note = ProcessGuide.note(for: a)
-    return [
+    [
       "id": a.id, "kind": a.kind, "name": a.name, "bundleIdentifier": a.bundleIdentifier, "bundlePath": a.bundlePath,
       "cpuPercent": a.cpuPercent, "memoryBytes": a.memoryBytes, "gpuPercent": a.gpuPercent, "threadCount": a.threadCount,
       "isFrontmost": a.isFrontmost, "isHidden": a.isHidden, "isPlayingAudio": a.isPlayingAudio, "isCapturingAudio": a.isCapturingAudio,
       "preventingSleep": a.preventingSleep, "isGame": a.isGame, "isSystem": a.isSystem, "isGlade": a.isGlade, "lastActive": a.lastActive,
-      "energyWatts": a.energyWatts, "startedBy": a.startedBy, "note": note?.unusual ?? note?.caption, "keepRunning": keepsRunning(a),
+      "energyWatts": a.energyWatts, "startedBy": a.startedBy, "keepRunning": keepsRunning(a),
     ]
   }
 
@@ -420,7 +455,7 @@ extension AppModel {
   private func batteryPatch(sent: SentState, appsChanged: Bool, enteredBattery: Bool) -> Fields {
     let liveChanged = battery.liveRevision != sent.batteryLiveRevision
     let historyChanged = battery.historyRevision != sent.batteryHistoryRevision
-    let sleepsChanged = battery.sleepsRevision != sent.batterySleepsRevision
+    let sleepsChanged = (section == .battery || enteredBattery) && battery.sleepsRevision != sent.batterySleepsRevision
     let configChanged = configRevision != sent.configRevision
     let titleChanged = batteryTitle != sent.batteryTitle
     let needsEnergy = battery.hourEnergy != nil ? liveChanged : ((section == .battery && (appsChanged || historyChanged || enteredBattery || !sent.batteryHasInitialEnergy)))
@@ -480,15 +515,16 @@ extension AppModel {
     let n = network
     let liveChanged = n.liveRevision != sent.networkLiveRevision || speedTestEstimate != sent.speedTestEstimate ||
       locationStatus != sent.locationStatus || networkSetupAsked != sent.networkSetupAsked
+    let statusChanged = n.statusRevision != sent.networkStatusRevision
     let testsChanged = n.testsRevision != sent.networkTestsRevision
     let historyChanged = n.historyRevision != sent.networkHistoryRevision
     let rulesChanged = n.littleSnitchRevision != sent.littleSnitchRevision
     let configChanged = configRevision != sent.configRevision
-    guard liveChanged || testsChanged || historyChanged || rulesChanged || configChanged else { return [:] }
-    return networkFields(includeHistory: historyChanged, includeLittleSnitch: rulesChanged, liveChanged: liveChanged, testsChanged: testsChanged, configChanged: configChanged, locationStatus: locationStatus)
+    guard liveChanged || statusChanged || testsChanged || historyChanged || rulesChanged || configChanged else { return [:] }
+    return networkFields(includeHistory: historyChanged, includeLittleSnitch: rulesChanged, liveChanged: liveChanged, statusChanged: statusChanged, testsChanged: testsChanged, configChanged: configChanged, locationStatus: locationStatus)
   }
 
-  private func networkFields(includeHistory: Bool, includeLittleSnitch: Bool, liveChanged: Bool = true, testsChanged: Bool = true, configChanged: Bool = true, locationStatus: String? = nil) -> Fields {
+  private func networkFields(includeHistory: Bool, includeLittleSnitch: Bool, liveChanged: Bool = true, statusChanged: Bool = true, testsChanged: Bool = true, configChanged: Bool = true, locationStatus: String? = nil) -> Fields {
     let n = network
     var out: Fields = [:]
     if configChanged { out.set("enabled", config.network.enabled) }
@@ -504,6 +540,8 @@ extension AppModel {
       out.set("speedTestEstimate", speedTestEstimate)
       out.set("signal", n.signal.map { p -> Fields in ["date": p.date, "value": p.value] })
       out.set("traffic", n.traffic.map { Fields($0, adding: ["total": $0.total]) })
+    }
+    if statusChanged {
       out.set("status", n.status.map(connectionFields))
     }
     if testsChanged {
@@ -565,7 +603,7 @@ extension AppModel {
       ["day": day, "label": day.formatted(.dateTime.month(.abbreviated).day()), "received": t.received, "sent": t.sent, "total": t.total]
     }
     return [
-      "since": h.since, "coverage7Days": h.coverage(since: week), "todayTotal": h.total(since: today).total,
+      "since": h.since, "todayTotal": h.total(since: today).total,
       "weekTotal": h.total(since: week).total, "monthTotal": h.total(since: month).total, "byDay": days,
       "byApp7Days": h.byApp(since: week).map(total), "byNetwork7Days": h.byNetwork(since: week).map(total),
     ]
@@ -647,12 +685,9 @@ extension AppModel {
     ]
   }
 
-  var webZones: [ProtectedZone] {
-    var all = config
-    all.unlockedZones = []
-    all.protectedPaths = []
-    return Protection(config: all).zones
-  }
+  private static let cachedWebZones: [ProtectedZone] = Protection(config: GladeConfig()).zones
+
+  var webZones: [ProtectedZone] { Self.cachedWebZones }
 
   private var configFields: Fields {
     let zones = webZones.map { z -> Fields in
@@ -675,8 +710,9 @@ extension AppModel {
     }
     var actions = [String: Fields]()
     let listed = usageListed
+    let lookup = UsageFindingLookup(findings: scan?.findings ?? [])
     func visit(_ n: UsageNode) -> Fields {
-      let a = usageActions(for: n, apps: apps)
+      let a = usageActions(for: n, apps: apps, lookup: lookup)
       var refusal: String?
       if case .refused(let reason) = a.removal { refusal = reason }
       actions[n.id] = [

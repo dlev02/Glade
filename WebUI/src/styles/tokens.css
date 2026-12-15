@@ -12,6 +12,9 @@
   --border-subtle: rgba(17, 17, 19, 0.09);
   --border-strong: rgba(17, 17, 19, 0.17);
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --segmented-active: #ffffff;
+  --segmented-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --inspector-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
   --text-primary: #141416;
   --text-secondary: #5c5c66;
   --text-tertiary: #8e8e98;
@@ -23,6 +26,10 @@
   --blue: #3876da;
   --violet: #8951dc;
   --teal: #129f94;
+  --installedApps: #f97316;
+  --macos: #8b8d98;
+  --personal: #4b83b0;
+  --other: #c5c6cc;
 }
 [data-theme='dark'] {
   color-scheme: dark;
@@ -37,6 +44,9 @@
   --border-subtle: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --segmented-active: #45454a;
+  --segmented-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --inspector-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
   --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
   --text-tertiary: #767680;
@@ -48,6 +58,10 @@
   --blue: #6ba3ff;
   --violet: #b39afa;
   --teal: #2ec4b6;
+  --installedApps: #fb923c;
+  --macos: #6c6e7a;
+  --personal: #5b8cb2;
+  --other: #3f4048;
 }
 :root {
   --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
@@ -55,8 +69,8 @@
   --simulators: #2ec4b6;
   --agents: #a78bfa;
   --models: #f472b6;
-  --apps: #f59e0b;
-  --files: #eab308;
-  --system: #71717a;
+  --apps: #eab308;
+  --files: #10b981;
+  --system: #64748b;
   --mono: 'SF Mono', ui-monospace, monospace;
 }

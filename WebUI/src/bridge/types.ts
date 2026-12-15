@@ -46,6 +46,8 @@ export interface AppStateSnapshot {
     activityBytes?: number
   }
   cleanSelection: {
+    selectedIDs: string[]
+    overrideIDs: string[]
     count: number
     selectedBytes: number
     immediateBytes: number
@@ -217,7 +219,7 @@ export interface AlertDTO {
 }
 
 export interface StorageSegmentDTO {
-  id: CategoryFamily | 'other'
+  id: CategoryFamily | 'installedApps' | 'macos' | 'personal' | 'other'
   title: string
   bytes: number
 }
@@ -760,6 +762,8 @@ export interface AssistantSectionDTO {
   advice?: StorageAdviceDTO
 }
 
+export type AssistantRunSummaryDTO = Omit<AssistantRunDTO, 'system' | 'prompt' | 'reply'>
+
 export interface AssistantRunDTO {
   id: string
   date: string
@@ -982,7 +986,8 @@ export interface RPC {
     Record<string, never>,
     { saved: boolean; removed?: number; error?: string },
   ]
-  'assistant.loadRuns': [Record<string, never>, { runs: AssistantRunDTO[] }]
+  'assistant.listRuns': [Record<string, never>, { runs: AssistantRunSummaryDTO[] }]
+  'assistant.getRun': [{ id: string }, { run: AssistantRunDTO | null }]
   'assistant.refreshProviders': [Record<string, never>, {}]
   'history.putBack': [{ receiptId: string }, { restored: number; missing: number; blocked: number }]
   'settings.updateAppearance': [

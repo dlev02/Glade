@@ -1,6 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PanelLeft, PanelRight, ScanLine } from 'lucide-react'
-import { GladeContext, glade, type GladeContextValue, type ModalName } from './bridge/client'
+import {
+  GladeContext, glade, applyGladePatch, getGladeState, patchLocalState, setGladeState,
+  useGladeSelector, useOptionalGladeSelector, type GladeContextValue, type ModalName,
+} from './bridge/client'
 import type { SectionId, AppStateSnapshot } from './bridge/types'
 import Sidebar, { label, newChat } from './shell/Sidebar'
 import QuickOpen from './shell/QuickOpen'
@@ -12,17 +15,18 @@ import Battery from './screens/battery/BatteryScreen'
 import Network, { RouterAccessModal, SpeedModal } from './screens/network/NetworkScreen'
 import Storage from './screens/storage/StorageScreen'
 import StorageInspector from './screens/storage/StorageInspector'
-import Assistant from './screens/assistant/AssistantScreen'
 import AssistantInspector from './screens/assistant/AssistantInspector'
 import History from './screens/history/HistoryScreen'
 import HistoryInspector from './screens/history/HistoryInspector'
-import Settings from './modals/SettingsModal'
 import Setup from './modals/SetupModal'
-import Report from './modals/ReportModal'
-import Clean from './modals/CleanModal'
-import Run from './modals/RunDetailModal'
-import Usage from './screens/overview/DiskUsageModal'
 import Relief from './screens/performance/ReliefModal'
+
+const Assistant = lazy(() => import('./screens/assistant/AssistantScreen'))
+const Settings = lazy(() => import('./modals/SettingsModal'))
+const Report = lazy(() => import('./modals/ReportModal'))
+const Clean = lazy(() => import('./modals/CleanModal'))
+const Run = lazy(() => import('./modals/RunDetailModal'))
+const Usage = lazy(() => import('./screens/overview/DiskUsageModal'))
 
 const screens = {
   overview: Overview,
@@ -64,21 +68,49 @@ const accents = {
 }
 function appearance({ resolvedDark, accent, customAccent }: AppStateSnapshot['appearance']) {
   const root = document.documentElement
-  root.dataset.theme = resolvedDark ? 'dark' : 'light'
+  const theme = resolvedDark ? 'dark' : 'light'
+  if (root.dataset.theme !== theme) root.dataset.theme = theme
   const hex = accent === 'glade' ? '' : accent === 'custom' ? customAccent : accents[accent]
-  root.style.removeProperty('--accent')
-  root.style.removeProperty('--accent-contrast')
-  if (/^#[a-f0-9]{6}$/i.test(hex)) {
-    root.style.setProperty('--accent', hex)
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-    root.style.setProperty(
-      '--accent-contrast',
-      r * 0.299 + g * 0.587 + b * 0.114 > 148 ? '#101012' : 'white',
-    )
+  const colour = /^#[a-f0-9]{6}$/i.test(hex) ? hex : ''
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(colour.slice(i, i + 2), 16))
+  const contrast = r * 0.299 + g * 0.587 + b * 0.114 > 148 ? '#101012' : 'white'
+  function update(name: string, value: string) {
+    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value)
   }
+  update('--accent', colour)
+  update('--preview-accent', colour)
+  update('--accent-contrast', colour && contrast)
 }
+
+function ReadyMarker() {
+  useLayoutEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => { window.__gladeReady = true })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.__gladeReady = false
+    }
+  }, [])
+  return null
+}
+
+function LiveStatus() {
+  const status = useGladeSelector(s => s.snapshot?.statusLine)
+  return <span className="truncate">{status || 'Live'}</span>
+}
+
+function sameShell(a: AppStateSnapshot, b: AppStateSnapshot) {
+  return a.section === b.section && a.batteryTitle === b.batteryTitle &&
+    a.showsSetup === b.showsSetup && a.showsRelief === b.showsRelief &&
+    a.scanState.status === b.scanState.status &&
+    a.appearance.resolvedDark === b.appearance.resolvedDark &&
+    a.appearance.accent === b.appearance.accent && a.appearance.customAccent === b.appearance.customAccent
+}
+
 export default function App() {
-  const [state, set] = useState<AppStateSnapshot>()
+  const state = useOptionalGladeSelector(s => s, sameShell)
+  const [initialised, initialise] = useState(false)
   const [command, dispatch] = useState<GladeContextValue['command']>()
   const [rail, collapse] = useState(
     () =>
@@ -91,7 +123,6 @@ export default function App() {
   const history = useRef<{ rows: SectionId[]; i: number }>({ rows: [], i: -1 })
   const main = useRef<HTMLElement>(null)
   const section = state?.section ?? 'overview'
-  const pending = useRef<SectionId | undefined>(undefined)
   const visible =
     inspect[section] ?? (innerWidth >= 1100 && ['assistant', 'history', 'storage'].includes(section))
   function toggle() {
@@ -111,12 +142,13 @@ export default function App() {
     } else setSheet(undefined)
   }
   function navigate(id: SectionId) {
-    if (section !== id && pending.current !== id) {
-      pending.current = id
-      void glade.call('nav.setSection', { section: id }).finally(() => {
-        if (pending.current === id) pending.current = undefined
-      })
-    }
+    const previous = getGladeState()?.section
+    if (!previous || previous === id) return
+    patchLocalState({ section: id })
+    void glade.call('nav.setSection', { section: id }).catch(error => {
+      if (getGladeState()?.section === id) patchLocalState({ section: previous })
+      notify(error.message)
+    })
   }
   function move(delta: number) {
     const h = history.current
@@ -129,26 +161,18 @@ export default function App() {
     window.__gladeDispatch = (e) => {
       if (e.type === 'state') {
         pushed = true
-        set(e.payload)
+        setGladeState(e.payload)
       } else if (e.type === 'patch') {
-        pushed = true
-        set((prev) => {
-          if (!prev) return prev
-          return {
-            ...prev,
-            ...e.payload,
-            battery: e.payload.battery ? { ...prev.battery, ...e.payload.battery } : prev.battery,
-            network: e.payload.network ? { ...prev.network, ...e.payload.network } : prev.network,
-          }
-        })
+        applyGladePatch(e.payload)
       } else dispatch(e)
     }
     void glade.call('app.ready').then((s) => {
-      if (!pushed) set(s)
+      if (!pushed) setGladeState(s)
       if (s.demo.openInspector) show({ [s.section]: true })
       if (s.demo.settingsTab) open('settings', { tab: s.demo.settingsTab })
       if (s.demo.openUsage) open('usage')
       if (s.demo.openClean) open('clean')
+      initialise(true)
     })
     return () => {
       delete window.__gladeDispatch
@@ -158,17 +182,15 @@ export default function App() {
   useLayoutEffect(() => {
     if (!state) return
     appearance(state.appearance)
-    if (!window.__gladeReady)
-      requestAnimationFrame(() => requestAnimationFrame(() => (window.__gladeReady = true)))
-  }, [state])
+  }, [state?.appearance.resolvedDark, state?.appearance.accent, state?.appearance.customAccent])
   useLayoutEffect(() => {
-    if (!state) return
+    if (!state || !initialised) return
     const h = history.current
     if (h.rows[h.i] !== section) {
       h.rows.splice(++h.i, Infinity, section)
     }
     main.current?.scrollTo(0, 0)
-  }, [section, !!state])
+  }, [section, initialised])
   useEffect(() => {
     if (!toast || !state) return
     const id = setTimeout(() => notify(''), 4000)
@@ -212,9 +234,12 @@ export default function App() {
         break
     }
   }, [command])
+  const shortcuts = useRef({ open, toggle, move })
+  useLayoutEffect(() => { shortcuts.current = { open, toggle, move } })
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!e.metaKey || document.querySelector('dialog[open]')) return
+      const { open, toggle, move } = shortcuts.current
       const action: Record<string, () => void> = {
         KeyK: () => open('quickOpen'),
         Comma: () => open('settings'),
@@ -229,8 +254,8 @@ export default function App() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  })
-  if (!state) return <div className="empty">{toast || 'Loading Glade…'}</div>
+  }, [])
+  if (!state || !initialised) return <div className="empty">{toast || 'Loading Glade…'}</div>
   const Screen = screens[section],
     Inspector = inspectors[section]
   const modal = state.showsRelief ? 'relief' : (sheet?.modal ?? (state.showsSetup ? 'setup' : undefined))
@@ -241,7 +266,7 @@ export default function App() {
   const scan = state.scanState.status === 'scanning'
   return (
     <GladeContext.Provider
-      value={{ state, open, close, navigate, notify, modal, payload: sheet?.payload, command }}
+      value={{ get state() { return getGladeState()! }, open, close, navigate, notify, modal, payload: sheet?.payload, command }}
     >
       <div className={'shell ' + (rail ? 'collapsed ' : '') + (visible ? 'inspect' : '')}>
         <header
@@ -264,9 +289,9 @@ export default function App() {
             </button>
           </div>
           <h1>{label(section, state.batteryTitle)}</h1>
-          <span className="row sub truncate">
+          <span className="row sub min-w-0">
             <i className="dot good" />
-            {state.snapshot?.statusLine || 'Live'}
+            <LiveStatus />
           </span>
           <div className="grow" />
           {['overview', 'storage'].includes(section) && (
@@ -288,26 +313,29 @@ export default function App() {
           </button>
         </header>
         <Sidebar rail={rail} />
-        <main ref={main}>
-          <div className="page">
-            <Screen />
-          </div>
-        </main>
-        <aside>
-          {visible && (
-            <div>
-              <Inspector />
+        <Suspense fallback={null}>
+          <main ref={main}>
+            <div className="page">
+              <Screen />
             </div>
-          )}
-        </aside>
-        {Sheet && <Sheet />}
+          </main>
+          <aside>
+            {visible && (
+              <div>
+                <Inspector />
+              </div>
+            )}
+          </aside>
+          {Sheet && <Sheet />}
+          <ReadyMarker />
+        </Suspense>
         {item && (modal === 'delete' || modal === 'rename' || modal === 'force') && (
           <Modal
             title={
               modal === 'rename'
-                ? 'Rename conversation'
+                ? 'Rename Conversation'
                 : modal === 'force'
-                  ? 'Force quit ' + item.title + '?'
+                  ? 'Force Quit ' + item.title + '?'
                   : item.title
             }
             close={close}
