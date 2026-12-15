@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### A better Quick Open
+
+- **Find anything, faster.** Quick Open (`⌘K`) now groups what it finds into Sections, Quick Actions, Maintenance, Running Apps, Storage Findings, Conversations and History, with an icon for each kind, the size, memory or date on the right, and the letters you typed picked out in every result.
+- **Narrow it down.** Pills under the search field show only Actions, Storage, Apps, Chats or History; press `Tab` to move between them. A count shows how many things match.
+- **More to run from the keyboard.** Flush DNS Cache, Diagnose This Mac, Empty Trash, Thin Local Snapshots, Check Disk Health, Connected Devices and Open Maintenance are all in Quick Open.
+
+### Maintenance and Mac Diagnosis
+
+- **Performance › Maintenance.** One place for upkeep: a Mac Diagnosis that says what is slowing the Mac down right now, and a card for each job with what it found, when it last ran and a single button. Restart macOS helpers that have grown far past their usual size, flush the DNS cache, see the folders Spotlight keeps re-reading, thin local snapshots and empty the Trash. Nothing needs your password, and the two that can't be taken back ask first.
+- **From the command line.** `glade maintenance` lists the jobs; `flush-dns`, `restart-helpers`, `thin-snapshots` and `empty-trash` carry them out, the last three only with `--confirm`.
+
+### Disk health and connected devices
+
+- **Is the disk healthy?** Overview shows what the startup disk reports about itself beside its name, and Maintenance has the detail: life used, spare capacity, temperature and hours powered on. `glade disk-health` prints the same.
+- **Connected Devices.** Battery now shows the charge of your mouse, keyboard, trackpad and earbuds, with each earbud and the case where they report it. `glade devices` lists them.
+
+### A more useful menu bar window
+
+- **More at a glance.** Disk health beside free space, how fast the network is moving, the battery's health and cycle count, and the charge of connected devices.
+- **Quick actions.** Free Up Memory, Empty Trash with its size (it asks first) and Eject for external disks.
+
+### Shortcuts and scheduled scans
+
+- **Your own keys.** Settings › General › Shortcuts changes the keys for Quick Open and both scans, warns when two clash, and can set one that opens Glade from any app. That one is off until you choose it and needs no Accessibility permission.
+- **Scheduled scan.** Settings › Alerts can look for things to clear every week or month and tell you only when it finds at least the amount you set. It only looks; nothing is removed.
+
 ## 0.7.0 — 2026-12-15
 
 ### A redesigned, faster window

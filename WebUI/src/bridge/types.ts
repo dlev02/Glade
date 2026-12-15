@@ -71,6 +71,7 @@ export interface AppStateSnapshot {
   network: NetworkSectionDTO
   assistant: AssistantSectionDTO
   config: ConfigSectionDTO
+  upkeep: UpkeepDTO
 
   demo: {
     highlightTitle?: string
@@ -78,7 +79,72 @@ export interface AppStateSnapshot {
     openUsage?: boolean
     openClean?: boolean
     openInspector?: boolean
+    openQuickOpen?: boolean
+    quickOpenQuery?: string
+    performanceTab?: string
   }
+}
+
+export type MaintenanceKind = 'diagnose' | 'helpers' | 'dns' | 'spotlight' | 'snapshots' | 'trash'
+
+export interface MaintenanceTaskDTO {
+  id: MaintenanceKind
+  title: string
+  state: 'good' | 'attention' | 'ready'
+  badge: string
+  detail: string
+  bytes?: number
+  measure?: string
+  items: { id: string; title: string; detail: string; bytes?: number }[]
+  action?: string
+  confirms: boolean
+  lastRun?: string
+  lastResult?: string
+}
+
+export interface DiskHealthDTO {
+  status: 'verified' | 'failing' | 'unsupported' | 'unknown'
+  model: string
+  interface: string
+  temperatureC?: number
+  percentUsed?: number
+  availableSpare?: number
+  powerOnHours?: number
+  summary: string
+  label: string
+  isWorn: boolean
+}
+
+export interface AccessoryBatteryDTO {
+  id: string
+  name: string
+  kind: 'airpods' | 'headphones' | 'mouse' | 'trackpad' | 'keyboard' | 'other'
+  percent: number
+  leftPercent?: number
+  rightPercent?: number
+  casePercent?: number
+  isCharging: boolean
+  isLow: boolean
+}
+
+export interface UpkeepDTO {
+  tasks: MaintenanceTaskDTO[]
+  checked: boolean
+  checkedAt?: string
+  checking: boolean
+  running?: string | null
+  result?: { task: MaintenanceKind; dryRun: boolean; succeeded: boolean; message: string; date: string } | null
+  diskHealth?: DiskHealthDTO | null
+  accessories: AccessoryBatteryDTO[]
+  trashBytes: number
+}
+
+export interface HotkeyDTO {
+  key: string
+  command: boolean
+  option: boolean
+  control: boolean
+  shift: boolean
 }
 
 export interface SystemSnapshotDTO {
@@ -858,6 +924,18 @@ export interface ConfigSectionDTO {
     batteryHealthAlerts: boolean
     awakeOnBatteryAlerts: boolean
     sleepDrainAlerts: boolean
+    scheduledCare: { schedule: 'off' | 'weekly' | 'monthly'; lastScheduledScan?: string | number; notifyMinGB: number }
+  }
+  shortcuts: { quickOpen: HotkeyDTO; scan: HotkeyDTO; deepScan: HotkeyDTO; menuBarGlobal?: HotkeyDTO | null }
+  shortcutKeys: {
+    quickOpen: string
+    scan: string
+    deepScan: string
+    menuBarGlobal?: string | null
+    suggestedGlobal: string
+    conflict?: string | null
+    globalRefused: boolean
+    isDefault: boolean
   }
   battery: { detail: 'simple' | 'technical' }
   network: {
@@ -900,6 +978,7 @@ export interface SystemIntegrationsDTO {
 
 export type CommandName =
   | 'quickOpen'
+  | 'maintenance'
   | 'find'
   | 'newConversation'
   | 'focusComposer'
@@ -949,6 +1028,11 @@ export interface RPC {
   'perf.shutDownSimulator': [{ udid: string }, { message: string }]
   'perf.performSuggestion': [{ id: string }, { message: string }]
   'relief.open': [Record<string, never>, {}]
+  'maintenance.refresh': [Record<string, never>, {}]
+  'maintenance.run': [
+    { task: MaintenanceKind; item?: string },
+    { succeeded: boolean; message: string; dryRun: boolean },
+  ]
   'relief.setChosen': [{ id: string; chosen: boolean }, {}]
   'relief.perform': [Record<string, never>, {}]
   'relief.dismiss': [Record<string, never>, {}]

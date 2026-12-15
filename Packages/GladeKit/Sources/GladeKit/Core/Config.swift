@@ -152,6 +152,8 @@ public struct AutomationSettings: Codable, Sendable, Equatable {
   public var awakeOnBatteryAlerts: Bool
   /// The battery drained unusually while the Mac slept.
   public var sleepDrainAlerts: Bool
+  /// A look for things to clear, every week or month. It only ever looks.
+  public var scheduledCare: ScheduledCareSettings
 
   public init() {
     enabled = true
@@ -172,6 +174,7 @@ public struct AutomationSettings: Codable, Sendable, Equatable {
     batteryHealthAlerts = true
     awakeOnBatteryAlerts = false
     sleepDrainAlerts = false
+    scheduledCare = ScheduledCareSettings()
   }
 
   public init(from decoder: Decoder) throws {
@@ -195,6 +198,69 @@ public struct AutomationSettings: Codable, Sendable, Equatable {
     batteryHealthAlerts = try c.decodeIfPresent(Bool.self, forKey: .batteryHealthAlerts) ?? batteryHealthAlerts
     awakeOnBatteryAlerts = try c.decodeIfPresent(Bool.self, forKey: .awakeOnBatteryAlerts) ?? awakeOnBatteryAlerts
     sleepDrainAlerts = try c.decodeIfPresent(Bool.self, forKey: .sleepDrainAlerts) ?? sleepDrainAlerts
+    scheduledCare = (try? c.decodeIfPresent(ScheduledCareSettings.self, forKey: .scheduledCare)) ?? scheduledCare
+  }
+}
+
+/// A scan Glade runs by itself every so often, to say when there’s a worthwhile amount
+/// to clear. It reads and measures like any scan and removes nothing.
+public struct ScheduledCareSettings: Codable, Sendable, Equatable {
+  public enum Schedule: String, Codable, Sendable, CaseIterable, Identifiable {
+    case off, weekly, monthly
+
+    public var id: String { rawValue }
+    public var title: String {
+      switch self {
+      case .off: "Never"
+      case .weekly: "Every week"
+      case .monthly: "Every month"
+      }
+    }
+
+    /// Seconds between scans, or `nil` when it’s off.
+    public var interval: TimeInterval? {
+      switch self {
+      case .off: nil
+      case .weekly: 7 * 86_400
+      case .monthly: 30 * 86_400
+      }
+    }
+  }
+
+  public var schedule: Schedule
+  /// When Glade last ran one of these scans.
+  public var lastScheduledScan: Date?
+  /// Only say something when at least this many gigabytes could be cleared.
+  public var notifyMinGB: Double
+
+  public init(schedule: Schedule = .off, lastScheduledScan: Date? = nil, notifyMinGB: Double = 5) {
+    self.schedule = schedule
+    self.lastScheduledScan = lastScheduledScan
+    self.notifyMinGB = notifyMinGB
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init()
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    // A schedule or date this version doesn’t understand falls back instead of
+    // throwing the rest of the settings away.
+    schedule = (try? c.decodeIfPresent(Schedule.self, forKey: .schedule)) ?? schedule
+    lastScheduledScan = (try? c.decodeIfPresent(Date.self, forKey: .lastScheduledScan)) ?? nil
+    let minimum = (try? c.decodeIfPresent(Double.self, forKey: .notifyMinGB)) ?? notifyMinGB
+    notifyMinGB = minimum.isFinite ? min(max(minimum, 1), 500) : notifyMinGB
+  }
+
+  /// Whether a scan is owed. A scan the person ran themselves counts, so Glade never
+  /// repeats one they’ve just done.
+  public func isDue(now: Date = Date(), lastScan: Date? = nil) -> Bool {
+    guard let interval = schedule.interval else { return false }
+    guard let latest = [lastScheduledScan, lastScan].compactMap({ $0 }).max() else { return true }
+    return now.timeIntervalSince(latest) >= interval
+  }
+
+  /// Whether what a scan found is worth a notification.
+  public func shouldNotify(reclaimableBytes: Int64) -> Bool {
+    schedule != .off && Double(reclaimableBytes) >= notifyMinGB * 1_000_000_000
   }
 }
 
@@ -303,6 +369,7 @@ public struct GladeConfig: Codable, Sendable, Equatable {
   public var index: IndexSettings
   public var battery: BatterySettings
   public var network: NetworkSettings
+  public var shortcuts: ShortcutSettings
 
   public init() {
     protectedPaths = []
@@ -318,6 +385,7 @@ public struct GladeConfig: Codable, Sendable, Equatable {
     index = IndexSettings()
     battery = BatterySettings()
     network = NetworkSettings()
+    shortcuts = ShortcutSettings()
   }
 
   public init(from decoder: Decoder) throws {
@@ -336,6 +404,7 @@ public struct GladeConfig: Codable, Sendable, Equatable {
     index = try c.decodeIfPresent(IndexSettings.self, forKey: .index) ?? index
     battery = try c.decodeIfPresent(BatterySettings.self, forKey: .battery) ?? battery
     network = try c.decodeIfPresent(NetworkSettings.self, forKey: .network) ?? network
+    shortcuts = (try? c.decodeIfPresent(ShortcutSettings.self, forKey: .shortcuts)) ?? shortcuts
   }
 }
 

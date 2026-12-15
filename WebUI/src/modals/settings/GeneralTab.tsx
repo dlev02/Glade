@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, Pipette } from 'lucide-react'
+import { Check, Pipette, TriangleAlert, X } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
-import type { SystemIntegrationsDTO } from '../../bridge/types'
+import type { ConfigSectionDTO, HotkeyDTO, SystemIntegrationsDTO } from '../../bridge/types'
 import { Segmented } from '../../components/UI'
 
 export function Group({
@@ -170,6 +170,131 @@ export function LoginRow({
   )
 }
 
+type ShortcutName = keyof ConfigSectionDTO['shortcuts']
+
+/// A button that shows a shortcut's keys and, once pressed, takes the next keys typed.
+function KeyRecorder({
+  label,
+  keys,
+  onChange,
+}: {
+  label: string
+  keys?: string | null
+  onChange: (next: HotkeyDTO) => void
+}) {
+  const [recording, record] = useState(false)
+  const [hint, setHint] = useState('')
+  return (
+    <>
+      {hint && <small className="warn">{hint}</small>}
+      <button
+        aria-label={label + (keys ? ', ' + keys : '')}
+        aria-pressed={recording}
+        className="min-w-24 aria-pressed:border-(--accent)! aria-pressed:bg-(--accent-soft)!"
+        onClick={() => {
+          setHint('')
+          record(!recording)
+        }}
+        onBlur={() => record(false)}
+        onKeyDown={(e) => {
+          if (!recording) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (e.key === 'Escape') return record(false)
+          if (['Meta', 'Alt', 'Control', 'Shift'].includes(e.key)) return
+          const key = /^Key[A-Z]$/.test(e.code)
+            ? e.code.slice(3)
+            : /^Digit\d$/.test(e.code)
+              ? e.code.slice(5)
+              : /^F([1-9]|1[0-2])$/.test(e.code)
+                ? e.code
+                : ''
+          if (!key || !(e.metaKey || e.ctrlKey)) return setHint('Use ⌘ or ⌃ with a letter, number or F-key')
+          record(false)
+          onChange({ key, command: e.metaKey, option: e.altKey, control: e.ctrlKey, shift: e.shiftKey })
+        }}
+      >
+        {recording ? 'Press keys…' : keys ? <kbd className="keycap">{keys}</kbd> : <span className="muted">Off</span>}
+      </button>
+    </>
+  )
+}
+
+function Shortcuts() {
+  const {
+    state: {
+      config: { shortcutKeys: keys },
+    },
+  } = useGlade(['config'])
+  function set(name: ShortcutName, value: HotkeyDTO | null) {
+    return glade.call('settings.updateConfig', { patch: { shortcuts: { [name]: value } } })
+  }
+  const rows: [ShortcutName, string][] = [
+    ['quickOpen', 'Quick Open'],
+    ['scan', 'Scan'],
+    ['deepScan', 'Scan Including Duplicates'],
+  ]
+  const problem = keys.globalRefused
+    ? 'Another app already uses ' + keys.menuBarGlobal + '. Choose different keys.'
+    : keys.conflict
+  return (
+    <Group title="Shortcuts">
+      {rows.map(([name, label]) => (
+        <Row key={name} label={label}>
+          <KeyRecorder label={label} keys={keys[name]} onChange={(next) => set(name, next)} />
+        </Row>
+      ))}
+      <Row label="Open Glade from any app">
+        {!keys.menuBarGlobal && (
+          <button
+            className="plain"
+            onClick={() =>
+              set('menuBarGlobal', { key: 'G', command: true, option: true, control: false, shift: false })
+            }
+          >
+            Use {keys.suggestedGlobal}
+          </button>
+        )}
+        <KeyRecorder
+          label="Open Glade from any app"
+          keys={keys.menuBarGlobal}
+          onChange={(next) => set('menuBarGlobal', next)}
+        />
+        {keys.menuBarGlobal && (
+          <button className="icon" title="Turn off" onClick={() => set('menuBarGlobal', null)}>
+            <X />
+          </button>
+        )}
+      </Row>
+      {problem && (
+        <div role="alert" className="row warn py-3">
+          <TriangleAlert />
+          {problem}
+        </div>
+      )}
+      <Row label="">
+        <button
+          disabled={keys.isDefault}
+          onClick={() =>
+            glade.call('settings.updateConfig', {
+              patch: {
+                shortcuts: {
+                  quickOpen: { key: 'K', command: true, option: false, control: false, shift: false },
+                  scan: { key: 'R', command: true, option: false, control: false, shift: false },
+                  deepScan: { key: 'R', command: true, option: false, control: false, shift: true },
+                  menuBarGlobal: null,
+                },
+              },
+            })
+          }
+        >
+          Reset to Defaults
+        </button>
+      </Row>
+    </Group>
+  )
+}
+
 const colours = {
   glade: '#0f8a5f',
   blue: '#3786ed',
@@ -317,6 +442,7 @@ export default function GeneralTab() {
           }
         />
       </Group>
+      <Shortcuts />
     </>
   )
 }

@@ -60,10 +60,25 @@ extension GladeBridge {
       case "storage", "usage": return try await storage(method, p)
       case "perf", "relief", "battery": return try await performance(method, p)
       case "network": return try await network(method, p)
+      case "maintenance": return try await maintenance(method, p)
       case "assistant": return try await assistant(method, p)
       case "settings": return try await settings(method, p)
       default: throw RequestError.invalid
       }
+    }
+    return [:]
+  }
+
+  private func maintenance(_ method: String, _ p: Parameters) async throws -> Fields {
+    switch method {
+    case "maintenance.refresh":
+      // Checking takes a few seconds; the page hears about it through the state.
+      Task { await model.refreshMaintenance() }
+    case "maintenance.run":
+      let kind: MaintenanceTask.Kind = try p.choice("task")
+      let result = await model.runMaintenance(kind, item: p.values["item"] as? String)
+      return ["succeeded": result.succeeded, "message": result.message, "dryRun": result.dryRun]
+    default: throw RequestError.invalid
     }
     return [:]
   }
@@ -442,7 +457,13 @@ extension GladeBridge {
       fields["assistant"] = assistant
     }
     for (key, value) in patch where fields[key] != nil {
-      if var group = fields[key] as? [String: Any], let changed = value as? [String: Any] {
+      if var group = fields[key] as? [String: Any], var changed = value as? [String: Any] {
+        // The scheduled scan keeps the date it last ran when one of its choices changes.
+        if key == "automation", let care = changed["scheduledCare"] as? [String: Any],
+           var kept = group["scheduledCare"] as? [String: Any] {
+          kept.merge(care.filter { $0.key != "lastScheduledScan" }) { _, new in new }
+          changed["scheduledCare"] = kept
+        }
         group.merge(changed) { _, new in new }
         fields[key] = group
       } else {

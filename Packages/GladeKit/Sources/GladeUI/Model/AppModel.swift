@@ -103,6 +103,7 @@ public final class AppModel {
       if config.level != oldValue.level || config.trashEverything != oldValue.trashEverything { rebuildPlan() }
       let automation = config.automation
       Task { await monitor.update(automation) }
+      if config.shortcuts.menuBarGlobal != oldValue.shortcuts.menuBarGlobal { applyGlobalShortcut() }
     }
   }
 
@@ -165,6 +166,11 @@ public final class AppModel {
   /// The connection, latency, traffic, data used and speed tests, while Network shows.
   public internal(set) var network = NetworkState()
   @ObservationIgnored let networkWork = NetworkWork()
+  /// Upkeep jobs, disk health and connected devices; kept up to date in AppModel+Upkeep.
+  public internal(set) var upkeep = UpkeepState()
+  @ObservationIgnored let upkeepWork = UpkeepWork()
+  /// Bytes a second this Mac is receiving and sending, while the menu bar popover is open.
+  public internal(set) var throughput: (down: Double, up: Double)?
   /// Bumped when the Assistant’s notes change, so lists of them redraw.
   var notesRevision = 0
   @ObservationIgnored var cachedNotes: [AssistantNote] = []
@@ -437,6 +443,7 @@ public final class AppModel {
     }
     Task { [weak self] in await self?.loadConversations() }
     Task { [weak self] in await self?.loadNotes() }
+    applyGlobalShortcut()
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { note in
@@ -481,6 +488,23 @@ public final class AppModel {
     if detail { detailWatchers = max(0, detailWatchers - 1) }
   }
 
+  /// Someone has a window or the popover open on live readings.
+  var isWatched: Bool { surfaces > 0 }
+  /// The window is open on live readings, not just the menu bar popover.
+  var isWindowWatched: Bool { surfaces > upkeepWork.menuWatchers }
+
+  /// Takes on a scan that ran by itself, as a scan the person started would be.
+  func adopt(_ result: ScanResult) {
+    scan = result
+    overrides = [:]
+    advice = nil
+    rebuildPlan()
+  }
+
+  func refreshReceipts() {
+    Task { receipts = await Task.detached(priority: .utility) { Cleaner.receipts() }.value }
+  }
+
   private func sample() async {
     let reading = await sampler.snapshot()
     snapshot = reading
@@ -495,6 +519,7 @@ public final class AppModel {
     }
     Task { [weak self] in await self?.sampleBattery() }
     Task { [weak self] in await self?.sampleNetwork() }
+    Task { [weak self] in await self?.sampleUpkeep() }
     for alert in await monitor.ingest(reading) {
       alerts.insert(alert, at: 0)
       if alerts.count > 20 { alerts.removeLast() }
@@ -1263,6 +1288,8 @@ public final class AppModel {
     providers = sample.providers
     messages = sample.messages
     savedConversations = Self.sampleConversations()
+    upkeep = SampleData.sampleUpkeep()
+    throughput = (4_200_000, 312_000)
     hasFullDiskAccess = true
     notificationsAllowed = true
     showsSetup = false

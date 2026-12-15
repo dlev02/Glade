@@ -29,6 +29,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     "nav.setSection",
     "storage.setSelected", "storage.setLevel", "storage.resetSelection", "storage.focusClean", "storage.endCleanFocus",
     "relief.open", "relief.setChosen", "relief.dismiss",
+    "maintenance.refresh", "maintenance.run",
     "settings.updateAppearance", "settings.updateConfig", "settings.addNote", "settings.removeNote", "settings.finishSetup",
     "assistant.clearConversation", "assistant.openConversation", "assistant.renameConversation",
     "assistant.setPinned", "assistant.setUnread", "assistant.deleteConversation", "assistant.deleteConversations",

@@ -172,6 +172,7 @@ export default function App() {
       if (s.demo.settingsTab) open('settings', { tab: s.demo.settingsTab })
       if (s.demo.openUsage) open('usage')
       if (s.demo.openClean) open('clean')
+      if (s.demo.openQuickOpen) open('quickOpen')
       initialise(true)
     })
     return () => {
@@ -238,10 +239,19 @@ export default function App() {
   useLayoutEffect(() => { shortcuts.current = { open, toggle, move } })
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (!e.metaKey || document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open]')) return
       const { open, toggle, move } = shortcuts.current
+      // Quick Open's keys are the person's own (Settings › General › Shortcuts).
+      const quick = getGladeState()?.config.shortcuts?.quickOpen
+      const code = quick && (/^F\d+$/.test(quick.key) ? quick.key : (/^\d$/.test(quick.key) ? 'Digit' : 'Key') + quick.key)
+      if (quick ? e.code === code && e.metaKey === quick.command && e.altKey === quick.option &&
+          e.ctrlKey === quick.control && e.shiftKey === quick.shift : e.metaKey && e.code === 'KeyK') {
+        e.preventDefault()
+        open('quickOpen')
+        return
+      }
+      if (!e.metaKey) return
       const action: Record<string, () => void> = {
-        KeyK: () => open('quickOpen'),
         Comma: () => open('settings'),
         KeyI: toggle,
         BracketLeft: () => move(-1),

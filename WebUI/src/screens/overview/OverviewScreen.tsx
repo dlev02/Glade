@@ -74,7 +74,9 @@ export function useMetrics() {
   }, [x, s.apps, s.history, s.battery, s.batteryTitle])
 }
 export default function OverviewScreen() {
-  const { state: s, navigate, open } = useGlade(['permissions', 'scanState', 'scan', 'cleanSelection', 'config'])
+  const { state: s, navigate, open } = useGlade(['permissions', 'scanState', 'scan', 'cleanSelection', 'config', 'upkeep'])
+  const health = s.upkeep.diskHealth
+  const reported = health && (health.status === 'verified' || health.status === 'failing')
   const d = useGladeSelector(s => s.snapshot?.disk, (a, b) =>
     a?.name === b?.name && a?.totalBytes === b?.totalBytes &&
     a?.availableBytes === b?.availableBytes && a?.usedBytes === b?.usedBytes)
@@ -93,6 +95,15 @@ export default function OverviewScreen() {
           <h2 className="row">
             <HardDrive />
             {d?.name ?? 'This Mac'}
+            {reported && (
+              <span
+                className={'status ' + (health.status === 'failing' ? 'danger' : health.isWorn ? 'warn' : 'good')}
+                title={[health.summary, health.model].filter(Boolean).join(' · ')}
+              >
+                <i className="dot" />
+                {health.label}
+              </span>
+            )}
           </h2>
           <button className="plain" onClick={() => open('usage')}>
             Disk Usage <ArrowUpRight />
@@ -108,6 +119,12 @@ export default function OverviewScreen() {
           </small>
         </div>
         <StorageBar />
+        {health?.status === 'failing' && (
+          <p className="row danger mb-3">
+            <ShieldAlert />
+            {health.summary}
+          </p>
+        )}
         <div className="between divided">
           {scan.status === 'scanning' ? (
             <>
