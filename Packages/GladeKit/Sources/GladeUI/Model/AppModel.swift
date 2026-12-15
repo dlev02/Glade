@@ -503,7 +503,7 @@ public final class AppModel {
   }
 
   /// Sample data shows only well-known apps, never the person’s own.
-  private static func demoApps(_ apps: [AppUsage]) -> [AppUsage] {
+  static func demoApps(_ apps: [AppUsage]) -> [AppUsage] {
     let known = ["Xcode", "Safari", "Mail", "Messages", "Music", "Finder", "Simulator", "Simulator devices", "Docker", "Notes", "Photos", "Terminal", "Calendar", "Preview", "TV", "Podcasts", "Maps", "Reminders", "Glade"]
     var shown = apps.filter { app in known.contains(app.name) || app.bundleIdentifier?.hasPrefix("com.apple.") == true }
     // `-demoGraphics YES` gives a few apps a share of the graphics chip, so the

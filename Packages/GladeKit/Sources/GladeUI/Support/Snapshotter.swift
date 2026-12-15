@@ -51,7 +51,7 @@ public enum Snapshotter {
     application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
 
     let model = AppModel(live: false)
-    var sample = await SampleData.capture()
+    var sample = await SampleData.capture(demoOnly: !live)
     if live, let scan = ScanEngine.loadLast() { sample.scan = scan }
     if screen == "performance-suggestions" || (screen == "performance-relief" && sample.suggestions.isEmpty) {
       sample.suggestions = SampleData.sampleSuggestions(apps: sample.apps)
@@ -79,6 +79,8 @@ public enum Snapshotter {
         let total = volumes.reduce(Int64(0)) { $0 + $1.bytes }
         if total > 0 { model.systemVolumesBytes = total }
       }
+    } else if screen == "overview" {
+      model.usage = AppModel.sampleUsage(volume: model.snapshot?.disk ?? .current())
     }
     model.messages = messages
     model.loadNetworkSample(live ? await SampleData.liveNetwork() : SampleData.sampleNetwork(.healthy))
