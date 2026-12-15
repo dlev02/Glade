@@ -296,6 +296,17 @@ extension GladeBridge {
         model.savedConversations.removeAll { $0.id == id }
         if id == model.conversationID { model.clearConversation() }
       } else { model.deleteConversation(id) }
+    case "assistant.deleteConversations":
+      let rawIDs: [String] = try p.require("ids")
+      let ids = try rawIDs.map { raw in
+        guard let uuid = UUID(uuidString: raw) else { throw RequestError.invalid }
+        return uuid
+      }
+      if model.isDemo {
+        let idSet = Set(ids)
+        model.savedConversations.removeAll { idSet.contains($0.id) }
+        if idSet.contains(model.conversationID) { model.clearConversation() }
+      } else { model.deleteConversations(ids) }
     case "assistant.preferProvider": try model.preferProvider(p.id)
     case "assistant.approveAction": try await model.approveAction(p.require("actionId"), in: p.message)
     case "assistant.approveAllActions": try await model.approveAllActions(in: p.message)
@@ -341,7 +352,10 @@ extension GladeBridge {
   private func settings(_ method: String, _ p: Parameters) async throws -> Fields {
     switch method {
     case "settings.updateAppearance":
-      if p.values["mode"] != nil { model.appearance = try p.choice("mode") }
+      if p.values["mode"] != nil {
+        model.appearance = try p.choice("mode")
+        syncAppearance()
+      }
       if p.values["accent"] != nil { model.accent = try p.choice("accent") }
       if let hex = p.values["customAccent"] as? String, hex.wholeMatch(of: /#[0-9a-fA-F]{6}/) != nil {
         model.customAccent = hex
@@ -360,11 +374,19 @@ extension GladeBridge {
       do { try LoginItem.set(p.require("enabled")) } catch { problem = error.localizedDescription }
       return ["enabled": LoginItem.isEnabled, "needsApproval": LoginItem.needsApproval, "error": problem]
     case "settings.getSystemIntegrations":
-      var agents = [Fields]()
-      for agent in AgentConnection.Agent.allCases { agents.append(await agentFields(agent)) }
+      async let cli = cliFields()
+      let orderedAgents = AgentConnection.Agent.allCases
+      let byAgent = await withTaskGroup(of: (Int, Fields).self) { group in
+        for (index, agent) in orderedAgents.enumerated() {
+          group.addTask { (index, await self.agentFields(agent)) }
+        }
+        var pairs: [(Int, Fields)] = []
+        for await pair in group { pairs.append(pair) }
+        return pairs.sorted { $0.0 < $1.0 }.map(\.1)
+      }
       return [
         "loginItemAvailable": LoginItem.isAvailable, "loginItemEnabled": LoginItem.isEnabled,
-        "commandLine": await cliFields(), "agents": agents, "updaterAvailable": updater.checkForUpdates != nil,
+        "commandLine": await cli, "agents": byAgent, "updaterAvailable": updater.checkForUpdates != nil,
         "updaterAutoCheck": updater.automaticallyChecks?.wrappedValue ?? false,
         "appVersion": Brand.version, "appBuild": Brand.build, "repositoryURL": Brand.repository,
       ]

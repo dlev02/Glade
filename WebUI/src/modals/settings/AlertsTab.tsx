@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { glade, useGlade } from '../../bridge/client'
 import type { ConfigSectionDTO } from '../../bridge/types'
+import { Select } from '../../components/UI'
 import { percent } from '../../utils/format'
 import { Group, Row, Toggle } from './GeneralTab'
 import { Confirm } from './ProtectionTab'
@@ -45,28 +46,27 @@ function Threshold({
   value,
   options,
   format,
+  disabled,
   change,
 }: {
   title: string
   value: number
   options: number[]
   format: (amount: number) => string
+  disabled?: boolean
   change: (amount: number) => void
 }) {
   return (
-    <select
-      aria-label={title}
-      value={value}
-      onChange={(event) => change(Number(event.target.value))}
-    >
-      {Array.from(new Set([...options, value]))
+    <Select
+      label={title}
+      align="right"
+      disabled={disabled}
+      value={String(value)}
+      options={Array.from(new Set([...options, value]))
         .sort((first, second) => first - second)
-        .map((amount) => (
-          <option key={amount} value={amount}>
-            {format(amount)}
-          </option>
-        ))}
-    </select>
+        .map((amount) => ({ value: String(amount), label: format(amount) }))}
+      onChange={(next) => change(Number(next))}
+    />
   )
 }
 
@@ -101,6 +101,7 @@ export default function AlertsTab() {
             <fieldset disabled={!automation.storageAlerts}>
               <Threshold
                 title="Free space threshold"
+                disabled={!automation.enabled || !automation.storageAlerts}
                 options={[5, 10, 15, 20, 30, 50, 75, 100, 150, 200]}
                 value={automation.storageFreeGB}
                 format={(amount) => amount + ' GB'}
@@ -149,6 +150,7 @@ export default function AlertsTab() {
                 <fieldset className="row disabled:opacity-60" disabled={!enabled}>
                   <Threshold
                     title={title + ' threshold'}
+                    disabled={!automation.enabled || !enabled}
                     value={automation[`${kind}Percent`]}
                     options={[50, 60, 70, 80, 90, 95, 100]}
                     format={percent}
@@ -157,6 +159,7 @@ export default function AlertsTab() {
                   <small>for</small>
                   <Threshold
                     title={title + ' duration'}
+                    disabled={!automation.enabled || !enabled}
                     value={automation[`${kind}Minutes`]}
                     options={[1, 2, 5, 10, 15, 30, 60]}
                     format={(amount) => amount + ' min'}

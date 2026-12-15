@@ -130,6 +130,17 @@ export default function App() {
       if (e.type === 'state') {
         pushed = true
         set(e.payload)
+      } else if (e.type === 'patch') {
+        pushed = true
+        set((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            ...e.payload,
+            battery: e.payload.battery ? { ...prev.battery, ...e.payload.battery } : prev.battery,
+            network: e.payload.network ? { ...prev.network, ...e.payload.network } : prev.network,
+          }
+        })
       } else dispatch(e)
     }
     void glade.call('app.ready').then((s) => {
@@ -224,7 +235,9 @@ export default function App() {
     Inspector = inspectors[section]
   const modal = state.showsRelief ? 'relief' : (sheet?.modal ?? (state.showsSetup ? 'setup' : undefined))
   const Sheet = modal && modal in sheets ? sheets[modal as keyof typeof sheets] : undefined
-  const item = sheet?.payload as { id: string; title: string; energy?: boolean } | undefined
+  const item = sheet?.payload as
+    | { id?: string; ids?: string[]; title: string; message?: string; buttonTitle?: string; energy?: boolean }
+    | undefined
   const scan = state.scanState.status === 'scanning'
   return (
     <GladeContext.Provider
@@ -258,7 +271,7 @@ export default function App() {
           <div className="grow" />
           {['overview', 'storage'].includes(section) && (
             <button
-              className="plain"
+              className="chrome-action"
               onClick={() => (scan ? glade.call('storage.cancelScan') : glade.call('storage.scan'))}
             >
               <ScanLine />
@@ -293,25 +306,29 @@ export default function App() {
             title={
               modal === 'rename'
                 ? 'Rename conversation'
-                : (modal === 'force' ? 'Force quit ' : 'Delete ') + item.title + '?'
+                : modal === 'force'
+                  ? 'Force quit ' + item.title + '?'
+                  : item.title
             }
             close={close}
           >
             <form
               onSubmit={async (e) => {
                 e.preventDefault()
-                const id = item.id
-                if (modal === 'rename')
+                if (modal === 'rename' && item.id)
                   await glade.call('assistant.renameConversation', {
-                    id,
+                    id: item.id,
                     name: String(new FormData(e.currentTarget).get('name')),
                   })
-                else if (modal === 'delete') await glade.call('assistant.deleteConversation', { id })
-                else
+                else if (modal === 'delete') {
+                  const ids = item.ids ?? (item.id ? [item.id] : [])
+                  if (ids.length > 1) await glade.call('assistant.deleteConversations', { ids })
+                  else if (ids.length === 1) await glade.call('assistant.deleteConversation', { id: ids[0] })
+                } else if (item.id)
                   notify(
                     (
                       await glade.call(item.energy ? 'battery.quitEnergyApp' : 'perf.quitApp', {
-                        id,
+                        id: item.id,
                         force: true,
                       })
                     ).message,
@@ -324,14 +341,14 @@ export default function App() {
               ) : modal === 'force' ? (
                 'Unsaved changes may be lost.'
               ) : (
-                'This conversation will be removed.'
+                item.message ?? 'This conversation will be removed.'
               )}
               <footer>
                 <button type="button" onClick={close}>
                   Cancel
                 </button>
-                <button className={modal === 'rename' ? 'primary' : 'danger'}>
-                  {modal === 'rename' ? 'Save' : modal === 'force' ? 'Force Quit' : 'Delete'}
+                <button data-focus={modal !== 'rename' ? true : undefined} className={modal === 'rename' ? 'primary' : 'danger'}>
+                  {modal === 'rename' ? 'Save' : modal === 'force' ? 'Force Quit' : (item.buttonTitle ?? 'Delete')}
                 </button>
               </footer>
             </form>

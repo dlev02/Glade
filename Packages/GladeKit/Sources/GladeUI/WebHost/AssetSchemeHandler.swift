@@ -24,8 +24,9 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
     case "icon": resource = icon(url).map { ($0, "image/png") }
     default: resource = nil
     }
+    let cacheControl = url.host == "icon" ? "public, max-age=3600" : "no-cache"
     let headers = [
-      "Content-Type": resource?.1 ?? "text/plain", "Cache-Control": "no-cache",
+      "Content-Type": resource?.1 ?? "text/plain", "Cache-Control": cacheControl,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'self'; img-src 'self' glade-app: data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     ]

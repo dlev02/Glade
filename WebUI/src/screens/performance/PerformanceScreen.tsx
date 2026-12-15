@@ -102,6 +102,7 @@ export default function PerformanceScreen() {
   useEffect(() => {
     if (command?.name === 'find') {
       input.current?.focus()
+      input.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       if (typeof command.payload === 'string') {
         choose('All')
         search(command.payload)
@@ -169,17 +170,21 @@ export default function PerformanceScreen() {
   })
   const gpu = rows.some((r) => r.a.gpuPercent),
     net = rows.some((r) => r.fields.Network)
+  const appCount = s.apps.filter((a) => a.kind === 'app').length
   return (
     <div className="stack">
       <div className="between">
-        <Segmented options={['Apps', 'Processes', 'All'] as const} value={filter} onChange={choose} />
-        <input
-          ref={input}
-          type="search"
-          placeholder="Search by name"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
+        <div className="row sub">
+          <span>
+            {number(appCount)} running apps
+            {s.simulators.length > 0 && ' · ' + number(s.simulators.length) + ' simulators'}
+            {s.snapshot?.memory.pressureTitle &&
+              ' · ' +
+                (s.snapshot.memory.pressureTitle.toLowerCase().includes('pressure')
+                  ? s.snapshot.memory.pressureTitle
+                  : s.snapshot.memory.pressureTitle + ' pressure')}
+          </span>
+        </div>
         <button className="primary" onClick={() => glade.call('relief.open')}>
           <Wind />
           Free Up Memory…
@@ -188,7 +193,20 @@ export default function PerformanceScreen() {
       <LivePanels />
       <Suggestions />
       <section className="card">
-        <h2>{filter === 'Processes' ? 'Processes' : 'Apps & Simulators'}</h2>
+        <div className="between mb-3">
+          <h2>{filter === 'Processes' ? 'Processes' : 'Apps & Simulators'}</h2>
+          <div className="row flex-wrap">
+            <Segmented options={['Apps', 'Processes', 'All'] as const} value={filter} onChange={choose} />
+            <input
+              ref={input}
+              type="search"
+              aria-label="Search apps and processes"
+              placeholder="Search by name"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+        </div>
         <div className="overflow-auto">
           <table>
             <thead>

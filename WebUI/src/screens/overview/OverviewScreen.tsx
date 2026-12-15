@@ -1,7 +1,7 @@
 import { Battery, Cpu, Box, MemoryStick, HardDrive, ShieldAlert, ArrowUpRight, Wind } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import { bytes, number, percent } from '../../utils/format'
-import { Segmented } from '../../components/UI'
+import { Segmented, ProgressBar } from '../../components/UI'
 import { Chart } from '../../components/Chart'
 import StorageBar from '../../components/StorageBar'
 import Suggestions from '../../components/Suggestions'
@@ -104,7 +104,12 @@ export default function OverviewScreen() {
           {scan.status === 'scanning' ? (
             <>
               <b>{scan.activityTitle || 'Scanning storage…'}</b>
-              <progress className="!w-1/3" value={scan.done} max={scan.total || 1} />
+              <ProgressBar
+                className="!w-1/3"
+                value={scan.total ? scan.done : undefined}
+                max={scan.total || 1}
+                label="Storage scan"
+              />
               <button onClick={() => glade.call('storage.cancelScan')}>Stop</button>
             </>
           ) : s.scan ? (

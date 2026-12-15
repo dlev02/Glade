@@ -115,12 +115,12 @@ export default function AdvancedTab() {
                 )
               )}
             </Row>
-            <div className="row rounded-lg px-2 py-1 bg-(--bg-canvas)">
-              <code className="select-text grow overflow-x-auto whitespace-nowrap text-xs">
+            <div className="row rounded-lg px-3 py-2 bg-(--bg-canvas) border border-(--border-subtle)">
+              <code className="select-text grow overflow-x-auto whitespace-nowrap text-xs pb-1">
                 {agent.commandLine}
               </code>
               <button
-                className="icon"
+                className="icon shrink-0"
                 title="Copy command"
                 onClick={() => glade.call('system.copyText', { text: agent.commandLine })}
               >

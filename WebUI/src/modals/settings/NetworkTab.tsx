@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { glade, useGlade } from '../../bridge/client'
 import type { ConfigSectionDTO } from '../../bridge/types'
+import { Select } from '../../components/UI'
 import { Group, Row, Toggle } from './GeneralTab'
 
 export default function NetworkTab() {
@@ -56,17 +57,16 @@ export default function NetworkTab() {
         </Group>
         <Group detail="A speed test uses hundreds of megabytes, or gigabytes on a fast line.">
           <Row label="Speed test length">
-            <select
-              aria-label="Speed test length"
-              value={network.testSeconds}
-              onChange={(event) => update({ testSeconds: Number(event.target.value) })}
-            >
-              {[10, 15, 20, 30].map((seconds) => (
-                <option key={seconds} value={seconds}>
-                  {seconds} seconds
-                </option>
-              ))}
-            </select>
+            <Select
+              label="Speed test length"
+              align="right"
+              value={String(network.testSeconds)}
+              options={[10, 15, 20, 30].map((seconds) => ({
+                value: String(seconds),
+                label: seconds + ' seconds',
+              }))}
+              onChange={(next) => update({ testSeconds: Number(next) })}
+            />
           </Row>
           <Toggle
             label="Let agents test speed on a hotspot"

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Ellipsis, Folder } from 'lucide-react'
-import { Modal, useMenu } from '../../components/UI'
+import { Modal, ProgressBar, useMenu } from '../../components/UI'
 import { glade, useGlade } from '../../bridge/client'
 import type { UsageNodeDTO, UsageSnapshotDTO } from '../../bridge/types'
 import { bytes } from '../../utils/format'
@@ -117,7 +117,14 @@ export default function DiskUsageModal() {
   return (
     <Modal title={'What’s on ' + (data?.volume?.name ?? 'this disk')} width={800} close={close}>
       {error && <p className="danger">{error}</p>}
-      {measuring && <progress value={data.state.done} max={data.state.total || 1} />}
+      {measuring && (
+        <ProgressBar
+          className="mb-3"
+          value={data.state.total ? data.state.done : undefined}
+          max={data.state.total || 1}
+          label="Measuring disk usage"
+        />
+      )}
       <div className="max-h-[56vh] overflow-auto">
         {data?.areas.map((n) => row(n))}
         {!!data?.unmeasuredBytes && (

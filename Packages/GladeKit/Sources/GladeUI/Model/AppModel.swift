@@ -89,6 +89,7 @@ public final class AppModel {
   public var config: GladeConfig {
     didSet {
       guard config != oldValue else { return }
+      configRevision += 1
       selectionRevision += 1
       // Sample data never writes the person’s own settings.
       if !isDemo { ConfigStore.save(config) }
@@ -126,15 +127,27 @@ public final class AppModel {
 
   // MARK: Live readings
 
-  public private(set) var snapshot: SystemSnapshot?
+  public private(set) var snapshot: SystemSnapshot? {
+    didSet { snapshotRevision += 1 }
+  }
   /// Recent snapshots, oldest first, for the charts.
-  public private(set) var history: [SystemSnapshot] = []
-  public private(set) var apps: [AppUsage] = []
+  public private(set) var history: [SystemSnapshot] = [] {
+    didSet { snapshotRevision += 1 }
+  }
+  public private(set) var apps: [AppUsage] = [] {
+    didSet { appsRevision += 1 }
+  }
   public private(set) var context: ActivityContext?
-  public private(set) var suggestions: [PerformanceSuggestion] = []
+  public private(set) var suggestions: [PerformanceSuggestion] = [] {
+    didSet { appsRevision += 1 }
+  }
   /// Running simulators, each with the memory it holds.
-  public private(set) var simulators: [SimulatorUsage] = []
-  public internal(set) var alerts: [ThresholdAlert] = []
+  public private(set) var simulators: [SimulatorUsage] = [] {
+    didSet { appsRevision += 1 }
+  }
+  public internal(set) var alerts: [ThresholdAlert] = [] {
+    didSet { appsRevision += 1 }
+  }
 
   // MARK: Battery
 
@@ -151,21 +164,30 @@ public final class AppModel {
   // MARK: Free Up Memory
 
   /// The Free Up Memory sheet is showing.
-  public var showsRelief = false
+  public var showsRelief = false {
+    didSet { scanProgressRevision += 1 }
+  }
   /// What the sheet shows; set while it’s open.
-  public internal(set) var relief: ReliefSession?
+  public internal(set) var relief: ReliefSession? {
+    didSet { scanProgressRevision += 1 }
+  }
 
   // MARK: Storage
 
   public internal(set) var scan: ScanResult? {
     didSet {
       findingsByID = Dictionary((scan?.findings ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      scanRevision += 1
       selectionRevision += 1
     }
   }
-  public private(set) var scanState: ScanState = .idle
+  public private(set) var scanState: ScanState = .idle {
+    didSet { scanProgressRevision += 1 }
+  }
   /// While scanning: what was just looked at, and how much has been found so far.
-  public private(set) var scanActivity: (title: String, found: Int64)?
+  public private(set) var scanActivity: (title: String, found: Int64)? {
+    didSet { scanProgressRevision += 1 }
+  }
   public private(set) var plan: CleanPlan? {
     didSet {
       planItems = Dictionary((plan?.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -174,10 +196,13 @@ public final class AppModel {
   }
   public private(set) var cleanState: CleanState = .idle {
     didSet {
+      scanProgressRevision += 1
       if case .finished(let id) = cleanState, oldValue != cleanState { proposalCleanFinished(id) }
     }
   }
-  public private(set) var receipts: [Receipt] = []
+  public private(set) var receipts: [Receipt] = [] {
+    didSet { receiptsRevision += 1 }
+  }
   /// Choices the person made by hand, which win over the plan.
   private var overrides: [String: Bool] = [:] {
     didSet { selectionRevision += 1 }
@@ -194,7 +219,14 @@ public final class AppModel {
   /// Bumped whenever the scan, plan, hand-made choices or settings change, so the
   /// selection's items and totals are worked out once per change rather than on every
   /// screen that shows them.
-  private var selectionRevision = 0
+  var selectionRevision = 0
+  @ObservationIgnored var configRevision = 0
+  @ObservationIgnored var scanRevision = 0
+  @ObservationIgnored var receiptsRevision = 0
+  @ObservationIgnored var snapshotRevision = 0
+  @ObservationIgnored var appsRevision = 0
+  @ObservationIgnored var scanProgressRevision = 0
+  @ObservationIgnored var assistantRevision = 0
   @ObservationIgnored private var cachedSelection: (revision: Int, summary: SelectionSummary)?
 
   // MARK: Disk usage
@@ -213,16 +245,29 @@ public final class AppModel {
 
   // MARK: Assistant
 
-  public private(set) var providers: [ProviderStatus] = []
-  public internal(set) var assistantState: AssistantState = .idle
-  public private(set) var advice: StorageAdvice?
+  public private(set) var providers: [ProviderStatus] = [] {
+    didSet { assistantRevision += 1 }
+  }
+  public internal(set) var assistantState: AssistantState = .idle {
+    didSet { assistantRevision += 1 }
+  }
+  public private(set) var advice: StorageAdvice? {
+    didSet { assistantRevision += 1 }
+  }
   public internal(set) var messages: [Message] = [] {
-    didSet { keepConversation() }
+    didSet {
+      assistantRevision += 1
+      keepConversation()
+    }
   }
   /// The conversation on screen, as it’s saved.
-  public internal(set) var conversationID = UUID()
+  public internal(set) var conversationID = UUID() {
+    didSet { assistantRevision += 1 }
+  }
   /// Saved conversations, pinned first, then the latest first.
-  public internal(set) var savedConversations: [SavedConversation] = []
+  public internal(set) var savedConversations: [SavedConversation] = [] {
+    didSet { assistantRevision += 1 }
+  }
 
   // MARK: Permissions
 

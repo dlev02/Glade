@@ -766,6 +766,16 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
     case 'assistant.deleteConversation':
       a.savedConversations = a.savedConversations.filter((c) => c.id !== id)
       break
+    case 'assistant.deleteConversations': {
+      const ids = new Set(p.ids as string[])
+      a.savedConversations = a.savedConversations.filter((c) => !ids.has(c.id))
+      if (ids.has(a.conversationID)) {
+        a.conversationID = crypto.randomUUID()
+        a.activeConversationTitle = undefined
+        a.messages = []
+      }
+      break
+    }
     case 'assistant.clearConversation':
       a.conversationID = crypto.randomUUID()
       a.activeConversationTitle = undefined

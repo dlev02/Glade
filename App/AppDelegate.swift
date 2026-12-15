@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       NSApp.terminate(nil)
       return
     }
+    if !isSample { NSApp.appearance = Self.model.appearance.nsAppearance }
     Self.model.start()
     if isSample { SampleWindowShot.listen() }
   }

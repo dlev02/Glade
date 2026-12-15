@@ -86,16 +86,58 @@ export default function Sidebar({ rail }: { rail: boolean }) {
             </button>
           </div>
           {expanded &&
-            chats.slice(0, 7).map((c) => {
-              const id = c.id,
-                actions = {
-                  Rename: () => open('rename', c),
-                  [c.pinned ? 'Unpin' : 'Pin']: () =>
-                    glade.call('assistant.setPinned', { id, pinned: !c.pinned }),
-                  [c.unread ? 'Mark Read' : 'Mark Unread']: () =>
-                    glade.call('assistant.setUnread', { id, unread: !c.unread }),
-                  Delete: () => open('delete', c),
-                }
+            chats.slice(0, 7).map((c, index) => {
+              const id = c.id
+              const below = chats.slice(index + 1).filter((x) => !x.pinned)
+              const others = chats.filter((x) => !x.pinned && x.id !== id)
+              const sparesPinned = chats.some((x) => x.pinned && x.id !== id)
+              const actions = {
+                'Rename…': () => open('rename', c),
+                [c.pinned ? 'Unpin' : 'Pin']: () =>
+                  glade.call('assistant.setPinned', { id, pinned: !c.pinned }),
+                [c.unread ? 'Mark as Read' : 'Mark as Unread']: () =>
+                  glade.call('assistant.setUnread', { id, unread: !c.unread }),
+                '---': () => {},
+                'Delete…': () =>
+                  open('delete', {
+                    ids: [id],
+                    title: 'Delete “' + c.title + '”?',
+                    message: 'This conversation will be removed.',
+                    buttonTitle: 'Delete',
+                  }),
+                'Delete Chats Below…':
+                  below.length > 0 &&
+                  (() =>
+                    open('delete', {
+                      ids: below.map((x) => x.id),
+                      title:
+                        below.length === 1
+                          ? 'Delete 1 conversation below this?'
+                          : 'Delete ' + below.length + ' conversations below this?',
+                      message: 'This can’t be undone.',
+                      buttonTitle:
+                        below.length === 1
+                          ? 'Delete 1 Conversation'
+                          : 'Delete ' + below.length + ' Conversations',
+                    })),
+                'Delete Other Chats…':
+                  others.length > 0 &&
+                  (() =>
+                    open('delete', {
+                      ids: others.map((x) => x.id),
+                      title:
+                        others.length === 1
+                          ? 'Delete 1 other conversation?'
+                          : 'Delete ' + others.length + ' other conversations?',
+                      message:
+                        (sparesPinned ? 'Pinned conversations will be kept. ' : '') +
+                        'This can’t be undone.',
+                      buttonTitle:
+                        others.length === 1
+                          ? 'Delete 1 Conversation'
+                          : 'Delete ' + others.length + ' Conversations',
+                    })),
+              }
               return (
                 <div key={id} className="chat row" onContextMenu={(e) => menu.show(e, actions)}>
                   <button
@@ -120,9 +162,9 @@ export default function Sidebar({ rail }: { rail: boolean }) {
                 </div>
               )
             })}
-          {expanded && chats.length > 0 && (
+          {expanded && chats.length > 7 && (
             <button className="sub" onClick={() => open('quickOpen', 'chats')}>
-              Show all…
+              Show all {chats.length}…
             </button>
           )}
         </div>

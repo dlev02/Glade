@@ -17,6 +17,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
   private var ready = false
   private var pending: Task<Void, Never>?
   private var observation = 0
+  private var sent = SentState()
   private var queuedCommands = [Fields]()
   private static let commands: [Notification.Name: String] = [
     .gladeQuickOpen: "quickOpen", .gladeFind: "find", .gladeNewConversation: "newConversation",
@@ -37,9 +38,13 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
   }
 
   func makeView(frame: CGRect, dark: Bool) -> WKWebView {
+    let resolved = snapshotName == nil ? resolvedDark() : dark
+    if snapshotName == nil {
+      NSApp.appearance = model.appearance.nsAppearance
+    }
     let configuration = WKWebViewConfiguration()
     let themeScript = WKUserScript(
-      source: "document.documentElement.dataset.theme='\(dark ? "dark" : "light")';",
+      source: "document.documentElement.dataset.theme='\(resolved ? "dark" : "light")';",
       injectionTime: .atDocumentStart, forMainFrameOnly: true
     )
     configuration.userContentController.addUserScript(themeScript)
@@ -73,19 +78,38 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     view.navigationDelegate = self
     view.uiDelegate = self
     view.setValue(false, forKey: "drawsBackground")
-    matchBackground(dark)
+    matchBackground(resolved)
     var url = URLComponents(string: "glade-app://ui/")!
     if let snapshotName { url.queryItems = [URLQueryItem(name: "snapshot", value: snapshotName)] }
     view.load(URLRequest(url: url.url!))
     return view
   }
 
+  func syncAppearance() {
+    guard snapshotName == nil else { return }
+    let appearance = model.appearance.nsAppearance
+    if NSApp.appearance !== appearance { NSApp.appearance = appearance }
+    if let window = webView?.window, window.appearance !== appearance {
+      window.appearance = appearance
+    }
+    matchBackground(resolvedDark())
+  }
+
+  private func resolvedDark() -> Bool {
+    switch model.appearance {
+    case .dark: true
+    case .light: false
+    case .system:
+      NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+  }
+
   func matchBackground(_ dark: Bool) {
     let changed = self.dark != dark
     self.dark = dark
     let colour = dark
-      ? NSColor(srgbRed: 17/255, green: 17/255, blue: 19/255, alpha: 1)
-      : NSColor(srgbRed: 248/255, green: 248/255, blue: 247/255, alpha: 1)
+      ? NSColor(srgbRed: 17/255, green: 17/255, blue: 18/255, alpha: 1)
+      : NSColor(srgbRed: 247/255, green: 247/255, blue: 245/255, alpha: 1)
     webView?.underPageBackgroundColor = colour
     webView?.window?.backgroundColor = colour
     if changed { schedule() }
@@ -138,11 +162,27 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     }
   }
 
-  private func state() -> AppStateSnapshot {
+  private func initialState() -> AppStateSnapshot {
+    observation += 1
+    let generation = observation
+    var initial = SentState()
+    let value = withObservationTracking {
+      model.webState(dark: dark, screen: snapshotName, recordingInto: &initial)
+    } onChange: { [weak self] in
+      Task { @MainActor in
+        guard let self, self.observation == generation else { return }
+        self.schedule()
+      }
+    }
+    sent = initial
+    return value
+  }
+
+  private func nextPatch(into candidate: inout SentState) -> Fields {
     observation += 1
     let generation = observation
     return withObservationTracking {
-      model.webState(dark: dark, screen: snapshotName)
+      model.webPatch(dark: dark, screen: snapshotName, sent: &candidate)
     } onChange: { [weak self] in
       Task { @MainActor in
         guard let self, self.observation == generation else { return }
@@ -158,17 +198,27 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
   func schedule() {
     guard ready, receivesUpdates, pending == nil else { return }
     pending = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(60))
+      try? await Task.sleep(for: .milliseconds(100))
       guard let self else { return }
       self.pending = nil
       guard !Task.isCancelled, self.receivesUpdates, self.ready else { return }
       self.updateWatchers()
-      let event: Fields = ["type": "state", "payload": self.state()]
+      var nextSent = self.sent
+      let patch = self.nextPatch(into: &nextSent)
       let generation = self.observation
+      guard !patch.isEmpty else {
+        self.sent = nextSent
+        return
+      }
+      let event: Fields = ["type": "patch", "payload": patch]
       do {
-        let script = try await Task.detached(priority: .userInitiated) { try Self.script(for: event) }.value
-        guard self.observation == generation, self.receivesUpdates, self.ready else { return }
-        self.send(script)
+        let raw = try await Task.detached(priority: .userInitiated) { try Self.encodeJSON(event) }.value
+        guard self.observation == generation, self.receivesUpdates, self.ready else {
+          if self.receivesUpdates, self.ready, self.observation != generation { self.schedule() }
+          return
+        }
+        self.sent = nextSent
+        self.sendJSON(raw)
       } catch {
         Log.warning(.app, "Window state encoding failed (\((error as NSError).code))")
       }
@@ -187,22 +237,25 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
   }
 
   private func dispatch(_ event: Fields) {
-    do { send(try Self.script(for: event)) }
+    do { sendJSON(try Self.encodeJSON(event)) }
     catch { Log.warning(.app, "Window command encoding failed (\((error as NSError).code))") }
   }
 
-  private func send(_ script: String) {
-    webView?.evaluateJavaScript(script) { _, error in
-      if let error { Log.warning(.app, "Window update failed (\((error as NSError).code))") }
+  private func sendJSON(_ raw: String) {
+    webView?.callAsyncJavaScript(
+      "window.__gladeDispatch && window.__gladeDispatch(JSON.parse(raw))",
+      arguments: ["raw": raw],
+      in: nil,
+      in: .page
+    ) { result in
+      if case .failure(let error) = result {
+        Log.warning(.app, "Window update failed (\((error as NSError).code))")
+      }
     }
   }
 
-  nonisolated private static func script(for event: Fields) throws -> String {
-    let data = try encode(event)
-    // Parse a quoted JSON string, so a field such as __proto__ stays data.
-    let quoted = try encode(String(decoding: data, as: UTF8.self))
-    let json = String(decoding: quoted, as: UTF8.self)
-    return "window.__gladeDispatch && window.__gladeDispatch(JSON.parse(\(json)))"
+  nonisolated private static func encodeJSON(_ event: Fields) throws -> String {
+    String(decoding: try encode(event), as: UTF8.self)
   }
 
   nonisolated private static func encode(_ value: any WireValue) throws -> Data {
@@ -224,7 +277,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
       do {
         let data: any WireValue
         if method == "app.ready" {
-          data = state()
+          data = initialState()
         } else {
           data = try await run(method, params)
         }
@@ -257,6 +310,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     ready = false
+    sent = SentState()
     Log.warning(.app, "The window stopped responding. Reloading its contents.")
     webView.reload()
   }

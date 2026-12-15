@@ -81,8 +81,10 @@ export function Toggle({
   )
 }
 
+let cachedIntegrations: SystemIntegrationsDTO | undefined
+
 export function useIntegrations() {
-  const [info, setInfo] = useState<SystemIntegrationsDTO>()
+  const [info, setInfo] = useState<SystemIntegrationsDTO | undefined>(cachedIntegrations)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -90,6 +92,7 @@ export function useIntegrations() {
     glade
       .call('settings.getSystemIntegrations')
       .then((result) => {
+        cachedIntegrations = result
         if (active) setInfo(result)
       })
       .catch((error) => setProblem(error.message))
@@ -102,7 +105,9 @@ export function useIntegrations() {
     setProblem('')
     try {
       await work()
-      setInfo(await glade.call('settings.getSystemIntegrations'))
+      const fresh = await glade.call('settings.getSystemIntegrations')
+      cachedIntegrations = fresh
+      setInfo(fresh)
     } catch (error) {
       setProblem(String(error))
     } finally {

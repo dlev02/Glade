@@ -966,6 +966,7 @@ export interface RPC {
   'assistant.setPinned': [{ id: string; pinned: boolean }, {}]
   'assistant.setUnread': [{ id: string; unread: boolean }, {}]
   'assistant.deleteConversation': [{ id: string }, {}]
+  'assistant.deleteConversations': [{ ids: string[] }, {}]
   'assistant.preferProvider': [{ id: string }, {}]
   'assistant.approveAction': [{ messageId: string; actionId: string }, {}]
   'assistant.approveAllActions': [{ messageId: string }, {}]

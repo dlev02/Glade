@@ -8,7 +8,9 @@ typealias WireValue = Encodable & Sendable
 /// Use the engine's Codable types directly only where the wire shape agrees.
 nonisolated struct Fields: Encodable, Sendable, ExpressibleByDictionaryLiteral {
   private let base: (any WireValue)?
-  private let values: [(String, any WireValue)]
+  private var values: [(String, any WireValue)]
+
+  var isEmpty: Bool { base == nil && values.isEmpty }
 
   init(dictionaryLiteral elements: (String, any WireValue)...) {
     base = nil
@@ -18,6 +20,10 @@ nonisolated struct Fields: Encodable, Sendable, ExpressibleByDictionaryLiteral {
   init(_ base: any WireValue, adding extras: Fields) {
     self.base = base
     values = extras.values
+  }
+
+  mutating func set(_ key: String, _ value: any WireValue) {
+    values.append((key, value))
   }
 
   func encode(to encoder: Encoder) throws {
@@ -49,41 +55,231 @@ nonisolated struct AppStateSnapshot: Encodable, Sendable {
   let battery, network, assistant, config, demo: Fields
 }
 
+struct SentState: Equatable {
+  var initialized = false
+  var section: AppModel.Section = .overview
+  var batteryTitle = ""
+  var isDemo = false
+  var showsSetup = false
+  var showsRelief = false
+  var dark = false
+  var appearanceMode: Appearance = .system
+  var accent: Accent = .glade
+  var customAccent = ""
+  var menuBarShowsFreeSpace = false
+  var hasFullDiskAccess = false
+  var notificationsAllowed = false
+  var locationStatus = ""
+  var snapshotRevision = -1
+  var appsRevision = -1
+  var scanProgressRevision = -1
+  var selectionRevision = -1
+  var scanRevision = -1
+  var diskUsedBytes: Int64?
+  var receiptsRevision = -1
+  var configRevision = -1
+  var notesRevision = -1
+  var assistantRevision = -1
+  var networkSetupAsked = false
+  var speedTestEstimate: Int64?
+  var networkLiveRevision = UUID()
+  var networkTestsRevision = UUID()
+  var networkHistoryRevision = UUID()
+  var littleSnitchRevision = UUID()
+  var batteryLiveRevision = UUID()
+  var batteryHistoryRevision = UUID()
+  var batterySleepsRevision = UUID()
+  var batteryHasInitialEnergy = false
+  var demoKey = ""
+}
+
 extension AppModel {
+  func webState(dark: Bool, screen: String?, recordingInto sent: inout SentState) -> AppStateSnapshot {
+    recordSent(dark: dark, screen: screen, into: &sent)
+    return webState(dark: dark, screen: screen)
+  }
+
   func webState(dark: Bool, screen: String?) -> AppStateSnapshot {
-    let appearanceFields: Fields = [
+    return AppStateSnapshot(
+      section: section.rawValue, batteryTitle: batteryTitle, isDemo: isDemo, showsSetup: showsSetup,
+      showsRelief: showsRelief, appearance: appearanceFields(dark: dark), permissions: permissionFields,
+      snapshot: NullableFields(value: snapshot.map(systemFields)), history: history.suffix(180).map(historyFields),
+      apps: apps.map(appFields), simulators: simulators.map(simulatorFields),
+      suggestions: suggestions.map(suggestionFields), alerts: alerts.map { Fields($0, adding: ["isBattery": $0.kind.isBattery]) },
+      storageSegments: storageSegmentFields,
+      scan: NullableFields(value: scan.map(scanFields)), scanState: scanProgress, cleanSelection: selectionFields, cleanState: cleanProgress,
+      receipts: receipts.map(receiptFields), relief: NullableFields(value: relief.map(reliefFields)),
+      battery: batteryFields(includeHistory: true, includeSleeps: true, includeEnergy: true),
+      network: networkFields(includeHistory: true, includeLittleSnitch: true),
+      assistant: assistantFields, config: configFields, demo: demoFields(screen: screen))
+  }
+
+  func webPatch(dark: Bool, screen: String?, sent: inout SentState) -> Fields {
+    touchObserved()
+    guard sent.initialized else {
+      recordSent(dark: dark, screen: screen, into: &sent)
+      return [:]
+    }
+
+    var patch: Fields = [:]
+    let enteredBattery = section == .battery && sent.section != .battery
+    if section != sent.section { patch.set("section", section.rawValue) }
+    if batteryTitle != sent.batteryTitle { patch.set("batteryTitle", batteryTitle) }
+    if isDemo != sent.isDemo { patch.set("isDemo", isDemo) }
+    if showsSetup != sent.showsSetup { patch.set("showsSetup", showsSetup) }
+    if showsRelief != sent.showsRelief { patch.set("showsRelief", showsRelief) }
+
+    if dark != sent.dark || appearance != sent.appearanceMode || accent != sent.accent ||
+       customAccent != sent.customAccent || menuBarShowsFreeSpace != sent.menuBarShowsFreeSpace {
+      patch.set("appearance", appearanceFields(dark: dark))
+    }
+
+    let loc = webLocation
+    if hasFullDiskAccess != sent.hasFullDiskAccess || notificationsAllowed != sent.notificationsAllowed || loc != sent.locationStatus {
+      patch.set("permissions", permissionFields)
+    }
+
+    if snapshotRevision != sent.snapshotRevision {
+      patch.set("snapshot", NullableFields(value: snapshot.map(systemFields)))
+      patch.set("history", history.suffix(180).map(historyFields))
+    }
+
+    let appsChanged = appsRevision != sent.appsRevision || configRevision != sent.configRevision
+    if appsChanged {
+      patch.set("apps", apps.map(appFields))
+      patch.set("simulators", simulators.map(simulatorFields))
+      patch.set("suggestions", suggestions.map(suggestionFields))
+      patch.set("alerts", alerts.map { Fields($0, adding: ["isBattery": $0.kind.isBattery]) })
+    }
+
+    let diskBytes = (snapshot?.disk ?? scan?.volume)?.usedBytes
+    if selectionRevision != sent.selectionRevision || scanRevision != sent.scanRevision || diskBytes != sent.diskUsedBytes {
+      patch.set("storageSegments", storageSegmentFields)
+    }
+    if selectionRevision != sent.selectionRevision {
+      patch.set("cleanSelection", selectionFields)
+      patch.set("scan", NullableFields(value: scan.map(scanFields)))
+    }
+    if scanProgressRevision != sent.scanProgressRevision {
+      patch.set("scanState", scanProgress)
+      patch.set("cleanState", cleanProgress)
+      patch.set("relief", NullableFields(value: relief.map(reliefFields)))
+    }
+    if receiptsRevision != sent.receiptsRevision {
+      patch.set("receipts", receipts.map(receiptFields))
+    }
+
+    let bPatch = batteryPatch(sent: sent, appsChanged: appsChanged, enteredBattery: enteredBattery)
+    if !bPatch.isEmpty { patch.set("battery", bPatch) }
+
+    let nPatch = networkPatch(sent: sent, locationStatus: loc)
+    if !nPatch.isEmpty { patch.set("network", nPatch) }
+
+    if assistantRevision != sent.assistantRevision || configRevision != sent.configRevision {
+      patch.set("assistant", assistantFields)
+    }
+    if configRevision != sent.configRevision || notesRevision != sent.notesRevision || scanRevision != sent.scanRevision {
+      patch.set("config", configFields)
+    }
+
+    let currentDemo = demoKey(screen: screen)
+    if currentDemo != sent.demoKey {
+      patch.set("demo", demoFields(screen: screen))
+    }
+
+    recordSent(dark: dark, screen: screen, into: &sent)
+    return patch
+  }
+
+  private func touchObserved() {
+    _ = (section, appearance, accent, customAccent, menuBarShowsFreeSpace, showsSetup, showsRelief,
+         hasFullDiskAccess, notificationsAllowed, snapshot, history, apps, context, suggestions,
+         simulators, alerts, scan, scanState, scanActivity, plan, cleanState, cleanFocus,
+         receipts, relief, battery, network, providers, assistantState, advice, messages,
+         conversationID, savedConversations, config, notesRevision, selectionRevision)
+  }
+
+  private func recordSent(dark: Bool, screen: String?, into sent: inout SentState) {
+    sent.initialized = true
+    sent.section = section
+    sent.batteryTitle = batteryTitle
+    sent.isDemo = isDemo
+    sent.showsSetup = showsSetup
+    sent.showsRelief = showsRelief
+    sent.dark = dark
+    sent.appearanceMode = appearance
+    sent.accent = accent
+    sent.customAccent = customAccent
+    sent.menuBarShowsFreeSpace = menuBarShowsFreeSpace
+    sent.hasFullDiskAccess = hasFullDiskAccess
+    sent.notificationsAllowed = notificationsAllowed
+    sent.locationStatus = webLocation
+    sent.snapshotRevision = snapshotRevision
+    sent.appsRevision = appsRevision
+    sent.scanProgressRevision = scanProgressRevision
+    sent.selectionRevision = selectionRevision
+    sent.scanRevision = scanRevision
+    sent.diskUsedBytes = (snapshot?.disk ?? scan?.volume)?.usedBytes
+    sent.receiptsRevision = receiptsRevision
+    sent.configRevision = configRevision
+    sent.notesRevision = notesRevision
+    sent.assistantRevision = assistantRevision
+    sent.networkSetupAsked = networkSetupAsked
+    sent.speedTestEstimate = speedTestEstimate
+    sent.networkLiveRevision = network.liveRevision
+    sent.networkTestsRevision = network.testsRevision
+    sent.networkHistoryRevision = network.historyRevision
+    sent.littleSnitchRevision = network.littleSnitchRevision
+    sent.batteryLiveRevision = battery.liveRevision
+    sent.batteryHistoryRevision = battery.historyRevision
+    sent.batterySleepsRevision = battery.sleepsRevision
+    sent.batteryHasInitialEnergy = sent.batteryHasInitialEnergy || battery.hourEnergy != nil || section == .battery
+    sent.demoKey = demoKey(screen: screen)
+  }
+
+  private func appearanceFields(dark: Bool) -> Fields {
+    [
       "mode": appearance.rawValue, "resolvedDark": dark, "accent": accent.rawValue,
       "customAccent": customAccent, "menuBarShowsFreeSpace": menuBarShowsFreeSpace,
     ]
-    let permissions: Fields = [
+  }
+
+  private var permissionFields: Fields {
+    [
       "hasFullDiskAccess": hasFullDiskAccess, "notificationsAllowed": notificationsAllowed,
       "locationStatus": webLocation,
     ]
-    let selected: Fields = [
+  }
+
+  private var selectionFields: Fields {
+    [
       "count": cleanItems.count, "selectedBytes": selectedBytes, "immediateBytes": immediateBytes,
       "trashBytes": trashBytes, "hasManualChoices": hasManualChoices, "hasFocus": cleanFocus != nil,
       "cleanItemIDs": cleanItems.map(\.id),
     ]
+  }
+
+  private var storageSegmentFields: [Fields] {
+    storageSegments.map { ["id": $0.id, "title": $0.title, "bytes": $0.bytes] }
+  }
+
+  private func demoKey(screen: String?) -> String {
+    [DemoState.value("demoSettingsTab") ?? "", DemoState.value("demoHighlight") ?? "",
+     DemoState.value("demoUsage") ?? "", DemoState.value("demoClean") ?? "",
+     DemoState.value("demoInspector") ?? "", screen ?? ""].joined(separator: "|")
+  }
+
+  private func demoFields(screen: String?) -> Fields {
     var settings = DemoState.value("demoSettingsTab")
     if let screen, screen.hasPrefix("settings"), screen != "settings-report" {
       settings = screen == "settings" ? "general" : String(screen.dropFirst("settings-".count))
     }
-    let demo: Fields = [
+    return [
       "highlightTitle": DemoState.value("demoHighlight"), "settingsTab": settings,
       "openUsage": DemoState.value("demoUsage") != nil || screen?.hasPrefix("overview-usage") == true,
       "openClean": DemoState.value("demoClean") != nil || screen?.contains("confirm") == true,
       "openInspector": DemoState.value("demoInspector") != nil || screen?.contains("inspector") == true,
     ]
-    return AppStateSnapshot(
-      section: section.rawValue, batteryTitle: batteryTitle, isDemo: isDemo, showsSetup: showsSetup,
-      showsRelief: showsRelief, appearance: appearanceFields, permissions: permissions,
-      snapshot: NullableFields(value: snapshot.map(systemFields)), history: history.suffix(180).map(historyFields),
-      apps: apps.map(appFields), simulators: simulators.map(simulatorFields),
-      suggestions: suggestions.map(suggestionFields), alerts: alerts.map { Fields($0, adding: ["isBattery": $0.kind.isBattery]) },
-      storageSegments: storageSegments.map { ["id": $0.id, "title": $0.title, "bytes": $0.bytes] },
-      scan: NullableFields(value: scan.map(scanFields)), scanState: scanProgress, cleanSelection: selected, cleanState: cleanProgress,
-      receipts: receipts.map(receiptFields), relief: NullableFields(value: relief.map(reliefFields)),
-      battery: batteryFields, network: networkFields, assistant: assistantFields, config: configFields, demo: demo)
   }
 
   private var webLocation: String {
@@ -221,61 +417,116 @@ extension AppModel {
 // MARK: Battery and network
 
 extension AppModel {
-  private var batteryFields: Fields {
-    let status = battery.status.map { s -> Fields in
-      let reading = Fields(s.reading, adding: ["healthTitle": s.reading.healthTitle])
-      return ["sentence": s.sentence, "healthSentence": s.healthSentence, "canChangeLimit": s.canChangeLimit, "estimates": s.estimates, "limitPercent": s.limit?.percent, "reading": reading]
-    }
-    let samples = battery.history.samples.map { sample -> Fields in
-      ["date": sample.date, "percent": sample.percent, "state": sample.state,
-       "batteryWatts": sample.batteryWatts, "systemWatts": sample.systemWatts, "temperature": sample.temperature]
-    }
-    let health = battery.history.health.map { point -> Fields in
-      ["date": point.date, "percent": point.percent, "capacitymAh": point.capacitymAh,
-       "designCapacitymAh": point.designCapacitymAh, "cycles": point.cycles]
-    }
-    let history: Fields = ["samples": samples, "health": health]
-    let awake = battery.awake.map { a -> Fields in
-      let holders = a.holders.map { h -> Fields in
-        ["id": h.id, "kind": h.kind, "name": h.name, "appID": h.appID, "bundlePath": h.bundlePath, "simulatorUDID": h.simulatorUDID,
-         "holdsDisplay": h.holdsDisplay, "since": h.since, "reason": h.reason, "sentence": h.sentence, "startedBy": h.startedBy, "heldBy": h.heldBy,
-         "rawNames": h.rawNames, "rawTypes": h.rawTypes, "count": h.count, "timeoutSeconds": h.timeoutSeconds, "actionTitle": actionTitle(for: h)]
-      }
-      return ["date": a.date, "summary": a.summary, "sleepDisabled": a.sleepDisabled, "neverSleepsOnThisPower": a.neverSleepsOnThisPower, "onBattery": a.onBattery, "holders": holders]
-    }
-    let sleeps = battery.sleeps.map { s -> Fields in
-      ["id": s.id, "start": s.start, "end": s.end, "seconds": s.seconds, "reason": s.reason, "rawReason": s.rawReason,
-       "chargeBefore": s.chargeBefore, "chargeAfter": s.chargeAfter, "drain": s.drain, "drainPerHour": s.drainPerHour, "onBattery": s.onBattery,
-       "wokeBy": s.wokeBy, "rawWokeBy": s.rawWokeBy, "wakeSummary": s.wakeSummary, "wakeCounts": s.wakeCounts]
-    }
-    return [
-      "title": batteryTitle, "hasBattery": battery.status?.reading.hasBattery ?? BatteryReader.hasBattery,
-      "detailMode": config.battery.detail, "status": status, "history": history, "awake": awake,
-      "sleeps": sleeps, "sleepsLoaded": battery.sleepsLoaded, "suggestions": battery.suggestions.map(suggestionFields),
-      "initialEnergy": battery.hourEnergy ?? energyReport(.hour),
-    ]
+  private func batteryPatch(sent: SentState, appsChanged: Bool, enteredBattery: Bool) -> Fields {
+    let liveChanged = battery.liveRevision != sent.batteryLiveRevision
+    let historyChanged = battery.historyRevision != sent.batteryHistoryRevision
+    let sleepsChanged = battery.sleepsRevision != sent.batterySleepsRevision
+    let configChanged = configRevision != sent.configRevision
+    let titleChanged = batteryTitle != sent.batteryTitle
+    let needsEnergy = battery.hourEnergy != nil ? liveChanged : ((section == .battery && (appsChanged || historyChanged || enteredBattery || !sent.batteryHasInitialEnergy)))
+    guard liveChanged || historyChanged || sleepsChanged || configChanged || titleChanged || needsEnergy else { return [:] }
+    return batteryFields(includeHistory: historyChanged, includeSleeps: sleepsChanged, includeEnergy: needsEnergy, liveChanged: liveChanged, configChanged: configChanged, titleChanged: titleChanged)
   }
 
-  private var networkFields: Fields {
+  private func batteryFields(includeHistory: Bool, includeSleeps: Bool, includeEnergy: Bool, liveChanged: Bool = true, configChanged: Bool = true, titleChanged: Bool = true) -> Fields {
+    var out: Fields = [:]
+    if titleChanged { out.set("title", batteryTitle) }
+    if liveChanged { out.set("hasBattery", battery.status?.reading.hasBattery ?? BatteryReader.hasBattery) }
+    if configChanged { out.set("detailMode", config.battery.detail) }
+    if liveChanged {
+      let status = battery.status.map { s -> Fields in
+        let reading = Fields(s.reading, adding: ["healthTitle": s.reading.healthTitle])
+        return ["sentence": s.sentence, "healthSentence": s.healthSentence, "canChangeLimit": s.canChangeLimit, "estimates": s.estimates, "limitPercent": s.limit?.percent, "reading": reading]
+      }
+      let awake = battery.awake.map { a -> Fields in
+        let holders = a.holders.map { h -> Fields in
+          ["id": h.id, "kind": h.kind, "name": h.name, "appID": h.appID, "bundlePath": h.bundlePath, "simulatorUDID": h.simulatorUDID,
+           "holdsDisplay": h.holdsDisplay, "since": h.since, "reason": h.reason, "sentence": h.sentence, "startedBy": h.startedBy, "heldBy": h.heldBy,
+           "rawNames": h.rawNames, "rawTypes": h.rawTypes, "count": h.count, "timeoutSeconds": h.timeoutSeconds, "actionTitle": actionTitle(for: h)]
+        }
+        return ["date": a.date, "summary": a.summary, "sleepDisabled": a.sleepDisabled, "neverSleepsOnThisPower": a.neverSleepsOnThisPower, "onBattery": a.onBattery, "holders": holders]
+      }
+      out.set("status", status)
+      out.set("awake", awake)
+      out.set("suggestions", battery.suggestions.map(suggestionFields))
+    }
+    if includeHistory {
+      let samples = battery.history.samples.map { sample -> Fields in
+        ["date": sample.date, "percent": sample.percent, "state": sample.state,
+         "batteryWatts": sample.batteryWatts, "systemWatts": sample.systemWatts, "temperature": sample.temperature]
+      }
+      let health = battery.history.health.map { point -> Fields in
+        ["date": point.date, "percent": point.percent, "capacitymAh": point.capacitymAh,
+         "designCapacitymAh": point.designCapacitymAh, "cycles": point.cycles]
+      }
+      out.set("history", ["samples": samples, "health": health] as Fields)
+    }
+    if includeSleeps {
+      let sleeps = battery.sleeps.map { s -> Fields in
+        ["id": s.id, "start": s.start, "end": s.end, "seconds": s.seconds, "reason": s.reason, "rawReason": s.rawReason,
+         "chargeBefore": s.chargeBefore, "chargeAfter": s.chargeAfter, "drain": s.drain, "drainPerHour": s.drainPerHour, "onBattery": s.onBattery,
+         "wokeBy": s.wokeBy, "rawWokeBy": s.rawWokeBy, "wakeSummary": s.wakeSummary, "wakeCounts": s.wakeCounts]
+      }
+      out.set("sleeps", sleeps)
+      out.set("sleepsLoaded", battery.sleepsLoaded)
+    }
+    if includeEnergy {
+      out.set("initialEnergy", battery.hourEnergy ?? energyReport(.hour))
+    }
+    return out
+  }
+
+  private func networkPatch(sent: SentState, locationStatus: String) -> Fields {
     let n = network
-    let tests = n.tests.map { t -> Fields in
-      ["id": t.id, "date": t.date, "seconds": t.seconds, "downloadMbps": t.downloadMbps, "uploadMbps": t.uploadMbps,
-       "idleLatency": t.idleLatency, "busyLatency": t.busyLatency, "addedWhenBusy": t.addedWhenBusy, "busySentence": t.busySentence,
-       "responsiveness": t.responsiveness, "dataUsedBytes": t.dataUsedBytes, "medium": t.medium, "throughVPN": t.throughVPN, "activities": t.activities]
+    let liveChanged = n.liveRevision != sent.networkLiveRevision || speedTestEstimate != sent.speedTestEstimate ||
+      locationStatus != sent.locationStatus || networkSetupAsked != sent.networkSetupAsked
+    let testsChanged = n.testsRevision != sent.networkTestsRevision
+    let historyChanged = n.historyRevision != sent.networkHistoryRevision
+    let rulesChanged = n.littleSnitchRevision != sent.littleSnitchRevision
+    let configChanged = configRevision != sent.configRevision
+    guard liveChanged || testsChanged || historyChanged || rulesChanged || configChanged else { return [:] }
+    return networkFields(includeHistory: historyChanged, includeLittleSnitch: rulesChanged, liveChanged: liveChanged, testsChanged: testsChanged, configChanged: configChanged, locationStatus: locationStatus)
+  }
+
+  private func networkFields(includeHistory: Bool, includeLittleSnitch: Bool, liveChanged: Bool = true, testsChanged: Bool = true, configChanged: Bool = true, locationStatus: String? = nil) -> Fields {
+    let n = network
+    var out: Fields = [:]
+    if configChanged { out.set("enabled", config.network.enabled) }
+    if liveChanged {
+      out.set("locationStatus", locationStatus ?? webLocation)
+      out.set("setupAsked", networkSetupAsked)
+      out.set("loadingRouter", n.loadingRouter)
+      out.set("testing", n.testing)
+      out.set("testProblem", n.testProblem)
+      out.set("testStarted", n.testStarted)
+      out.set("live", n.live)
+      out.set("verdicts", n.verdicts)
+      out.set("speedTestEstimate", speedTestEstimate)
+      out.set("signal", n.signal.map { p -> Fields in ["date": p.date, "value": p.value] })
+      out.set("traffic", n.traffic.map { Fields($0, adding: ["total": $0.total]) })
+      out.set("status", n.status.map(connectionFields))
     }
-    let rules = n.littleSnitch.map { r -> Fields in
-      ["imported": r.imported, "source": r.source, "name": r.name, "sourcePath": r.sourcePath, "allowCount": r.allowCount, "denyCount": r.denyCount,
-       "blocklistEntries": r.blocklistEntries, "unreadable": r.unreadable, "rulesCount": r.rules.count, "findings": r.findings().map { Fields($0, adding: ["id": $0.id]) },
-       "hasReviewRemovals": r.reviewRemovals?.isEmpty == false]
+    if testsChanged {
+      let tests = n.tests.map { t -> Fields in
+        ["id": t.id, "date": t.date, "seconds": t.seconds, "downloadMbps": t.downloadMbps, "uploadMbps": t.uploadMbps,
+         "idleLatency": t.idleLatency, "busyLatency": t.busyLatency, "addedWhenBusy": t.addedWhenBusy, "busySentence": t.busySentence,
+         "responsiveness": t.responsiveness, "dataUsedBytes": t.dataUsedBytes, "medium": t.medium, "throughVPN": t.throughVPN, "activities": t.activities]
+      }
+      out.set("tests", tests)
     }
-    return [
-      "enabled": config.network.enabled, "locationStatus": webLocation, "setupAsked": networkSetupAsked,
-      "loadingRouter": n.loadingRouter, "testing": n.testing, "testProblem": n.testProblem, "testStarted": n.testStarted, "live": n.live, "verdicts": n.verdicts,
-      "speedTestEstimate": speedTestEstimate, "signal": n.signal.map { p -> Fields in ["date": p.date, "value": p.value] },
-      "traffic": n.traffic.map { Fields($0, adding: ["total": $0.total]) }, "tests": tests,
-      "status": n.status.map(connectionFields), "historySummary": historySummary(n.history),
-      "littleSnitchInstalled": LittleSnitchRules.isInstalled, "littleSnitch": rules,
-    ]
+    if includeHistory {
+      out.set("historySummary", historySummary(n.history))
+    }
+    if includeLittleSnitch {
+      let rules = n.littleSnitch.map { r -> Fields in
+        ["imported": r.imported, "source": r.source, "name": r.name, "sourcePath": r.sourcePath, "allowCount": r.allowCount, "denyCount": r.denyCount,
+         "blocklistEntries": r.blocklistEntries, "unreadable": r.unreadable, "rulesCount": r.rules.count, "findings": r.findings().map { Fields($0, adding: ["id": $0.id]) },
+         "hasReviewRemovals": r.reviewRemovals?.isEmpty == false]
+      }
+      out.set("littleSnitchInstalled", LittleSnitchRules.isInstalled)
+      out.set("littleSnitch", rules)
+    }
+    return out
   }
 
   private func connectionFields(_ status: NetworkStatus) -> Fields {

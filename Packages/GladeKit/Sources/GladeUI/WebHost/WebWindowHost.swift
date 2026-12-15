@@ -5,7 +5,6 @@ import WebKit
 public struct WebWindowHost: NSViewRepresentable {
   let model: AppModel
   let updater: UpdaterHooks
-  @Environment(\.colorScheme) private var colourScheme
   private static weak var active: WKWebView?
 
   public final class Coordinator {
@@ -18,13 +17,14 @@ public struct WebWindowHost: NSViewRepresentable {
   public func makeCoordinator() -> Coordinator { Coordinator(self) }
 
   public func makeNSView(context: Context) -> WKWebView {
-    let view = context.coordinator.bridge.makeView(frame: .zero, dark: colourScheme == .dark)
+    let view = context.coordinator.bridge.makeView(frame: .zero, dark: false)
     Self.active = view
     return view
   }
 
   public func updateNSView(_ view: WKWebView, context: Context) {
-    context.coordinator.bridge.matchBackground(colourScheme == .dark)
+    _ = model.appearance
+    context.coordinator.bridge.syncAppearance()
     context.coordinator.bridge.updateWatchers()
   }
 
@@ -61,13 +61,23 @@ final class GladeWebView: WKWebView {
     window.styleMask.formUnion([.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.toolbar = nil
+    if window.toolbar == nil {
+      window.toolbar = NSToolbar(identifier: "glade.titlebar")
+    }
+    window.toolbarStyle = .unifiedCompact
+    window.titlebarSeparatorStyle = .none
     window.isMovableByWindowBackground = false
-    bridge.matchBackground(bridge.dark)
+    bridge.syncAppearance()
     for name in Self.visibilityChanges {
       centre.addObserver(self, selector: #selector(visibilityChanged), name: name, object: window)
     }
     visibilityChanged()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    guard let bridge, bridge.snapshotName == nil else { return }
+    bridge.syncAppearance()
   }
 
   private static let visibilityChanges = [

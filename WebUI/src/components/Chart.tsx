@@ -29,7 +29,7 @@ export function Chart({
   const v = all.flatMap((l) => l.values).filter(Number.isFinite)
   if (!v.length)
     return (
-      <div className="empty" style={{ height }}>
+      <div className="chart flex items-center justify-center sub" style={{ height }}>
         Waiting for readings…
       </div>
     )

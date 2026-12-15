@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ChevronRight, HardDrive, Lock, ScanSearch, Sparkles } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
-import type { CleanLevel, FindingDTO } from '../../bridge/types'
-import { Segmented, useMenu } from '../../components/UI'
+import type { FindingDTO } from '../../bridge/types'
+import { ProgressBar, Segmented, useMenu } from '../../components/UI'
 import { bytes, number, percent } from '../../utils/format'
 import { FindingIcon, Recovery, Uninstaller } from './StorageInspector'
 import { combinedBytes, highlight, selectable, setChecked, useHighlights, useStorageActions } from './storageSelection'
@@ -71,16 +71,18 @@ function grouped(items: FindingDTO[], scope: Scope, query: string) {
 function GroupCheck({ items, title }: { items: FindingDTO[]; title: string }) {
   const count = items.filter(item => item.selected).length
   return (
-    <input
-      type="checkbox"
-      aria-label={'Select all ' + title}
-      disabled={!items.length}
-      ref={input => {
-        if (input) input.indeterminate = count > 0 && count < items.length
-      }}
-      checked={count > 0 && count === items.length}
-      onChange={event => setChecked(items, event.target.checked)}
-    />
+    <label className="check-hit" onClick={event => event.stopPropagation()}>
+      <input
+        type="checkbox"
+        aria-label={'Select all ' + title}
+        disabled={!items.length}
+        ref={input => {
+          if (input) input.indeterminate = count > 0 && count < items.length
+        }}
+        checked={count > 0 && count === items.length}
+        onChange={event => setChecked(items, event.target.checked)}
+      />
+    </label>
   )
 }
 
@@ -95,7 +97,7 @@ function ScanCard() {
           <h2>Scanning storage</h2>
           <span className="sub">{number(done)} / {number(total)}</span>
         </div>
-        <progress aria-label="Storage scan" max={total || 1} value={total ? done : undefined} />
+        <ProgressBar label="Storage scan" max={total || 1} value={total ? done : undefined} />
         <div className="row">
           <div className="min-w-0 grow">
             <p className="truncate">{activityTitle || 'Starting…'}</p>
@@ -259,27 +261,29 @@ export default function StorageScreen() {
   }
 
   return (
-    <div className="stack tabular-nums" style={{ minHeight: 'calc(100dvh - 44px - clamp(32px, 5cqw, 72px))' }}>
+    <div className="stack tabular-nums" style={{ minHeight: 'calc(100dvh - var(--chrome-h) - clamp(32px, 5cqw, 72px))' }}>
       <div className="between">
         <Segmented options={scopes} value={scope} onChange={setScope} />
         <input ref={search} type="search" className="min-w-0 grow" aria-label="Search storage"
           placeholder="Search names or paths" value={query} onChange={event => setQuery(event.target.value)} />
       </div>
-      <div className="row flex-wrap">
-        <select aria-label="Clean level" value={state.config.level}
-          onChange={event => glade.call('storage.setLevel', { level: event.target.value as CleanLevel })}>
-          <option value="careful">Careful</option>
-          <option value="balanced">Balanced</option>
-          <option value="aggressive">Aggressive</option>
-        </select>
-        {cleanSelection.hasManualChoices && (
-          <button className="plain" onClick={() => glade.call('storage.resetSelection')}>Reset choices</button>
-        )}
-        <div className="grow" />
-        <button disabled={thinking || !provider} onClick={() => glade.call('storage.advise')}>
-          <Sparkles className="text-(--accent)" />{thinking ? 'Thinking…' : 'Ask ' + (provider?.name ?? 'Assistant')}
-        </button>
-        <button onClick={() => glade.call('storage.scan', { deep: true })}><ScanSearch />Deep Scan</button>
+      <div className="between">
+        <div className="row flex-wrap">
+          <Segmented
+            options={['careful', 'balanced', 'aggressive'] as const}
+            value={state.config.level}
+            onChange={level => glade.call('storage.setLevel', { level })}
+          />
+          {cleanSelection.hasManualChoices && (
+            <button className="plain" onClick={() => glade.call('storage.resetSelection')}>Reset choices</button>
+          )}
+        </div>
+        <div className="row shrink-0">
+          <button disabled={thinking || !provider} onClick={() => glade.call('storage.advise')}>
+            <Sparkles className="text-(--accent)" />{thinking ? 'Thinking…' : 'Ask ' + (provider?.name ?? 'Assistant')}
+          </button>
+          <button onClick={() => glade.call('storage.scan', { deep: true })}><ScanSearch />Deep Scan</button>
+        </div>
       </div>
       {assistant.state.status === 'failed' && <p className="warn">{assistant.state.message}</p>}
       {advice && (
@@ -361,10 +365,12 @@ export default function StorageScreen() {
                   }}
                 >
                   {selectable(item) ? (
-                    <input type="checkbox" checked={item.selected} aria-label={'Include ' + item.title}
-                      onClick={event => event.stopPropagation()} onChange={event => setChecked([item], event.target.checked)} />
+                    <label className="check-hit" onClick={event => event.stopPropagation()}>
+                      <input type="checkbox" checked={item.selected} aria-label={'Include ' + item.title}
+                        onChange={event => setChecked([item], event.target.checked)} />
+                    </label>
                   ) : (
-                    <span className="muted w-[13px]" title={item.blockers[0]?.detail}><Lock style={{ width: 13 }} /></span>
+                    <span className="muted w-[34px] -ml-2 flex items-center justify-center shrink-0" title={item.blockers[0]?.detail}><Lock style={{ width: 13 }} /></span>
                   )}
                   <div className="row grow" style={{ paddingLeft: depth * 16 }}>
                     <FindingIcon item={item} />

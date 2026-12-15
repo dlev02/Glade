@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Lock, Trash2, TriangleAlert, Zap } from 'lucide-react'
 import { glade, useGlade } from '../bridge/client'
 import type { FindingDTO, ReceiptDTO } from '../bridge/types'
-import { Modal } from '../components/UI'
+import { Modal, ProgressBar } from '../components/UI'
 import { Outcome, PutBack } from '../screens/history/HistoryInspector'
 import { FindingIcon } from '../screens/storage/StorageInspector'
 import { bytes, number } from '../utils/format'
@@ -160,7 +160,7 @@ export default function CleanModal() {
         )}
         {status === 'cleaning' && (
           <div role="status">
-            <progress aria-label="Cleaning" value={total ? done ?? 0 : undefined} max={total || 1} />
+            <ProgressBar label="Cleaning" value={total ? done ?? 0 : undefined} max={total || 1} />
             <div className="row mt-2">
               <span className="grow truncate">{cleanState.title || 'Starting…'}</span>
               <span className="sub shrink-0">{number(done ?? 0)} / {number(total ?? 0)}</span>

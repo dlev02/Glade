@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { ChevronDown, ChevronUp, Minus, RefreshCw } from 'lucide-react'
 import { glade, useGlade } from '../../bridge/client'
 import type { AssistantSectionDTO, ConfigSectionDTO } from '../../bridge/types'
+import { Select } from '../../components/UI'
 import { Group, Row, Toggle } from './GeneralTab'
 
 type Provider = AssistantSectionDTO['providers'][number]
@@ -61,6 +62,11 @@ export function SignIn({ provider, named = false }: { provider: Provider; named?
   )
 }
 
+const effortOptions = ['Default', 'Low', 'Medium', 'High', 'Max'].map((title) => ({
+  value: title === 'Default' ? 'automatic' : title.toLowerCase(),
+  label: title + ' effort',
+}))
+
 export function EffortSelect({
   provider,
   deep = false,
@@ -78,20 +84,15 @@ export function EffortSelect({
   const key = deep ? 'deepEfforts' : 'efforts'
   const value = assistant[key][provider.id] ?? assistant.efforts[provider.id] ?? assistant.effort
   return (
-    <select
-      className={compact ? 'border-none! bg-transparent! px-1!' : ''}
-      aria-label={'Effort for ' + (deep ? 'second opinions' : provider.name)}
+    <Select
+      compact={compact}
+      direction={compact ? 'up' : 'auto'}
+      align={compact ? 'left' : 'right'}
+      label={'Effort for ' + (deep ? 'second opinions' : provider.name)}
       value={value}
-      onChange={(event) =>
-        updateAssistant({ [key]: { ...assistant[key], [provider.id]: event.target.value } })
-      }
-    >
-      {['Default', 'Low', 'Medium', 'High', 'Max'].map((title) => (
-        <option key={title} value={title === 'Default' ? 'automatic' : title.toLowerCase()}>
-          {title} effort
-        </option>
-      ))}
-    </select>
+      options={effortOptions}
+      onChange={(next) => updateAssistant({ [key]: { ...assistant[key], [provider.id]: next } })}
+    />
   )
 }
 
@@ -236,40 +237,35 @@ export default function AssistantTab() {
       <Group>
         <div>
           <Row label="Second opinion">
-            <select
-              aria-label="Second opinion"
+            <Select
+              label="Second opinion"
+              align="right"
               value={preferences.deepProvider ?? ''}
-              onChange={(event) => updateAssistant({ deepProvider: event.target.value || null })}
-            >
-              <option value="">Same AI</option>
-              {ordered
-                .filter(
-                  (provider) =>
-                    provider.state === 'ready' || provider.id === preferences.deepProvider,
-                )
-                .map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-            </select>
+              options={[
+                { value: '', label: 'Same AI' },
+                ...ordered
+                  .filter(
+                    (provider) =>
+                      provider.state === 'ready' || provider.id === preferences.deepProvider,
+                  )
+                  .map((provider) => ({ value: provider.id, label: provider.name })),
+              ]}
+              onChange={(next) => updateAssistant({ deepProvider: next || null })}
+            />
           </Row>
           {deep && <ModelFields provider={deep} deep />}
         </div>
         <Row label="Actions" detail={consequences[preferences.actionMode]}>
-          <select
-            aria-label="Actions"
+          <Select
+            label="Actions"
+            align="right"
             value={preferences.actionMode}
-            onChange={(event) =>
-              updateAssistant({ actionMode: event.target.value as Preferences['actionMode'] })
-            }
-          >
-            {Object.entries(actionLabels).map(([mode, label]) => (
-              <option key={mode} value={mode}>
-                {label}
-              </option>
-            ))}
-          </select>
+            options={Object.entries(actionLabels).map(([mode, label]) => ({
+              value: mode as Preferences['actionMode'],
+              label,
+            }))}
+            onChange={(next) => updateAssistant({ actionMode: next })}
+          />
         </Row>
         <p className="sub py-3">Personal files, anything permanent and metered data always ask.</p>
       </Group>
@@ -280,19 +276,20 @@ export default function AssistantTab() {
           onChange={(proactive) => updateAssistant({ proactive })}
         />
         <Row label="Daily limit">
-          <select
-            aria-label="Daily limit"
+          <Select
+            label="Daily limit"
+            align="right"
             disabled={!preferences.proactive}
-            value={preferences.runsPerDay ?? ''}
-            onChange={(event) =>
-              updateAssistant({ runsPerDay: Number(event.target.value) || null })
-            }
-          >
-            {[1, 3, 6, 12, 24].map((limit) => (
-              <option key={limit}>{limit}</option>
-            ))}
-            <option value="">No Limit</option>
-          </select>
+            value={preferences.runsPerDay != null ? String(preferences.runsPerDay) : ''}
+            options={[
+              ...[1, 3, 6, 12, 24].map((limit) => ({
+                value: String(limit),
+                label: String(limit),
+              })),
+              { value: '', label: 'No Limit' },
+            ]}
+            onChange={(next) => updateAssistant({ runsPerDay: next ? Number(next) : null })}
+          />
         </Row>
       </Group>
       <Group

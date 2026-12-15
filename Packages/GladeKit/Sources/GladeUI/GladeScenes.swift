@@ -30,7 +30,7 @@ public struct GladeScenes: Scene {
   public var body: some Scene {
     Window(Brand.name, id: "main") {
       WebWindowHost(model: model, updater: updater)
-        .preferredColorScheme(model.appearance.colorScheme)
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 880, minHeight: 560)
         .onOpenURL { model.open($0) }
     }
@@ -46,7 +46,6 @@ public struct GladeScenes: Scene {
       MenuBarView()
         .environment(model)
         .accent(model.tint)
-        .preferredColorScheme(model.appearance.colorScheme)
     } label: {
       MenuBarLabel(model: model)
     }

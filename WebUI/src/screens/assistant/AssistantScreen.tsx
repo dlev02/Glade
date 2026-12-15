@@ -18,7 +18,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { glade, useGlade } from '../../bridge/client'
 import type { ActionMode, AssistantMessageDTO } from '../../bridge/types'
-import { useMenu } from '../../components/UI'
+import { Select, useMenu } from '../../components/UI'
 import { time } from '../../utils/format'
 import {
   actionLabels,
@@ -190,43 +190,43 @@ function Toolbar() {
   return (
     <div className="flex flex-wrap items-center min-w-0 gap-1 sub">
       <button
+        type="button"
         className="plain px-2!"
         title="Which AI answers"
         onClick={(event) =>
-          menu.show(event, {
-            ...Object.fromEntries(
-              ready.map((provider) => [
-                provider.name,
-                () => glade.call('assistant.preferProvider', { id: provider.id }),
-              ]),
-            ),
-            'Assistant Settings…': () => open('settings', { tab: 'assistant' }),
-          })
-        }
-      >
-        {active.name}
-        <ChevronDown />
-      </button>
-      {active.supportsEffort && <EffortSelect provider={active} compact />}
-      <button
-        className="plain px-2!"
-        title="Actions"
-        onClick={(event) =>
           menu.show(
             event,
-            Object.fromEntries(
-              (Object.keys(actionLabels) as ActionMode[]).map((actionMode) => [
-                actionLabels[actionMode],
-                () => updateAssistant({ actionMode }),
-              ]),
-            ),
+            {
+              ...Object.fromEntries(
+                ready.map((provider) => [
+                  provider.name,
+                  () => glade.call('assistant.preferProvider', { id: provider.id }),
+                ]),
+              ),
+              '---': () => {},
+              'Assistant Settings…': () => open('settings', { tab: 'assistant' }),
+            },
+            { anchor: event.currentTarget, direction: 'up' },
           )
         }
       >
-        <ShieldCheck className={mode === 'ask' ? '' : 'warn'} />
-        {actionLabels[mode]}
-        <ChevronDown />
+        {active.name}
+        <ChevronDown className="size-3.5! opacity-70" />
       </button>
+      {active.supportsEffort && <EffortSelect provider={active} compact />}
+      <Select
+        compact
+        direction="up"
+        align="left"
+        label="Actions"
+        icon={<ShieldCheck className={mode === 'ask' ? '' : 'warn'} />}
+        value={mode}
+        options={(Object.keys(actionLabels) as ActionMode[]).map((actionMode) => ({
+          value: actionMode,
+          label: actionLabels[actionMode],
+        }))}
+        onChange={(actionMode) => updateAssistant({ actionMode })}
+      />
       {menu.popup}
     </div>
   )
@@ -399,7 +399,7 @@ export default function AssistantScreen() {
     state: { assistant },
   } = useGlade()
   return (
-    <div className="max-w-[740px] mx-auto w-full flex flex-col justify-center h-[calc(100dvh-44px-2*clamp(16px,2.5cqw,36px))]">
+    <div className="max-w-[740px] mx-auto w-full flex flex-col justify-center h-[calc(100dvh-var(--chrome-h)-2*clamp(16px,2.5cqw,36px))]">
       {assistant.providers.some((provider) => provider.state === 'ready') ? (
         <Conversation key={assistant.conversationID} />
       ) : (

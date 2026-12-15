@@ -85,9 +85,9 @@ function Inclusion({ item }: { item: FindingDTO }) {
   }
   return (
     <div>
-      <label className="row">
+      <label className="row w-full cursor-pointer justify-between py-1 -my-1">
+        <span className="font-medium">Include in clean</span>
         <input type="checkbox" checked={item.selected} onChange={event => setChecked([item], event.target.checked)} />
-        Include in clean
       </label>
       {item.needsPassword && <p className="sub mt-2">Finder asks for your password to move this app.</p>}
     </div>

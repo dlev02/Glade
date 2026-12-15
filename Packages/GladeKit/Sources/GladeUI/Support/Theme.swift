@@ -40,6 +40,14 @@ public enum Appearance: String, CaseIterable, Identifiable, Sendable {
     case .dark: .dark
     }
   }
+
+  public var nsAppearance: NSAppearance? {
+    switch self {
+    case .system: nil
+    case .light: NSAppearance(named: .aqua)
+    case .dark: NSAppearance(named: .darkAqua)
+    }
+  }
 }
 
 /// The accent colours on offer, plus one of the person’s own choosing.

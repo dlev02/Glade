@@ -7,13 +7,16 @@ import Suggestions from '../../components/Suggestions'
 import { number, percent, time } from '../../utils/format'
 import type { EnergyReportDTO } from '../../bridge/types'
 
+const batteryTabs = ['Overview', 'Power', 'Awake & Sleep'] as const
+type BatteryTab = (typeof batteryTabs)[number]
+
 const periods = {
   Now: 'now',
   'Last Hour': 'hour',
   '12 Hours': '12h',
   'Since Unplugged': 'unplugged',
 } as const
-function Energy() {
+function Energy({ limit, onShowAll }: { limit?: number; onShowAll?: () => void }) {
   const {
     state: { battery: b },
     open,
@@ -40,23 +43,30 @@ function Energy() {
     }
   }, [period, b.initialEnergy.period])
   const energy = periods[period] === b.initialEnergy.period ? b.initialEnergy : report
+  const apps = energy?.apps ?? []
+  const shown = limit ? apps.slice(0, limit) : apps
   return (
     <section className="card">
       <div className="between">
         <h2>Using the most power</h2>
-        <Segmented
-          options={(Object.keys(periods) as (keyof typeof periods)[]).filter(
-            (p) => b.hasBattery || p !== 'Since Unplugged',
+        <div className="row flex-wrap">
+          <Segmented
+            options={(Object.keys(periods) as (keyof typeof periods)[]).filter(
+              (p) => b.hasBattery || p !== 'Since Unplugged',
+            )}
+            value={period}
+            onChange={choose}
+          />
+          {onShowAll && apps.length > (limit ?? 0) && (
+            <button onClick={onShowAll}>Show all {number(apps.length)}</button>
           )}
-          value={period}
-          onChange={choose}
-        />
+        </div>
       </div>
-      {energy?.apps.map((a) => (
+      {shown.map((a) => (
         <div className="divided row" key={a.id}>
           <AppIcon path={a.bundlePath} />
-          <div className="grow">
-            <b>{a.name}</b>
+          <div className="grow min-w-0">
+            <b className="truncate block">{a.name}</b>
             <div className="sub">{a.notes.join(' · ')}</div>
           </div>
           <div className="w-1/4 bg-[var(--bg-active)] rounded">
@@ -87,11 +97,80 @@ function Energy() {
     </section>
   )
 }
-export default function BatteryScreen() {
+function AwakeCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => void }) {
   const {
     state: { battery: b },
     notify,
   } = useGlade()
+  const tech = b.detailMode === 'technical'
+  const holders = b.awake?.holders ?? []
+  const shown = limit ? holders.slice(0, limit) : holders
+  return (
+    <section className="card">
+      <div className="between">
+        <h2>Keeping your Mac awake</h2>
+        {onViewAll && holders.length > (limit ?? 0) && <button onClick={onViewAll}>View all</button>}
+      </div>
+      <p className="sub mb-3">{b.awake?.summary}</p>
+      {shown.map((a) => (
+        <div key={a.id} className="row divided">
+          <div className="grow">
+            <b>{a.name}</b>
+            <p className="sub">
+              {a.sentence} {tech && a.rawTypes.join(', ')}
+            </p>
+          </div>
+          {a.actionTitle && (
+            <button
+              onClick={async () =>
+                notify((await glade.call('battery.performAwakeHolder', { id: a.id })).message)
+              }
+            >
+              {a.actionTitle}
+            </button>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
+function SleepCard({ limit, onViewAll }: { limit?: number; onViewAll?: () => void }) {
+  const {
+    state: { battery: b },
+  } = useGlade()
+  const tech = b.detailMode === 'technical'
+  const shown = limit ? b.sleeps.slice(0, limit) : b.sleeps
+  return (
+    <section className="card">
+      <div className="between">
+        <h2>While it slept</h2>
+        {onViewAll && b.sleeps.length > (limit ?? 0) && <button onClick={onViewAll}>View all</button>}
+      </div>
+      {!b.sleeps.length && <small>{b.sleepsLoaded ? 'No recent sleep recorded' : 'Loading…'}</small>}
+      {shown.map((s) => (
+        <details key={s.id} className="divided">
+          <summary>
+            {time(s.start)} – {time(s.end)} · {s.wakeSummary}
+          </summary>
+          <p className="sub">
+            {tech ? s.rawReason : s.reason} {s.drain != null && ' · ' + percent(s.drain) + ' used'}
+          </p>
+          {s.wakeCounts.map((w) => (
+            <div className="between sub" key={w.reason}>
+              {w.reason}
+              <b>{w.count}</b>
+            </div>
+          ))}
+        </details>
+      ))}
+    </section>
+  )
+}
+export default function BatteryScreen() {
+  const {
+    state: { battery: b },
+  } = useGlade()
+  const [tab, setTab] = useState<BatteryTab>('Overview')
   const [range, choose] = useState<'24h' | '7d' | '30d'>('24h')
   const r = b.status?.reading,
     tech = b.detailMode === 'technical',
@@ -136,140 +215,113 @@ export default function BatteryScreen() {
     <div className="stack">
       <div className="between">
         <h2>{b.status?.sentence || b.title}</h2>
-        <Segmented
-          options={['simple', 'technical'] as const}
-          value={b.detailMode}
-          onChange={(detail) => glade.call('settings.updateConfig', { patch: { battery: { detail } } })}
-        />
+        <div className="row flex-wrap">
+          <Segmented options={batteryTabs} value={tab} onChange={setTab} />
+          <Segmented
+            options={['simple', 'technical'] as const}
+            value={b.detailMode}
+            onChange={(detail) => glade.call('settings.updateConfig', { patch: { battery: { detail } } })}
+          />
+        </div>
       </div>
-      {b.hasBattery && (
+      {tab === 'Power' ? (
+        <Energy />
+      ) : tab === 'Awake & Sleep' ? (
         <>
-          <section className="card">
-            <div className="between">
-              <div className="hero">{percent(r?.percent)}</div>
-              <Segmented options={['24h', '7d', '30d'] as const} value={range} onChange={choose} />
-            </div>
-            <Chart
-              height={170}
-              values={points.map((p) => p.percent)}
-              domain={[0, 100]}
-              colour="var(--good)"
-              limit={b.status?.limitPercent}
-              bands={points.map((p, i) =>
-                b.sleeps.some((s) => s.start <= (points[i + 1]?.date ?? p.date) && s.end >= p.date)
-                  ? 'var(--violet)'
-                  : p.state === 'onBattery'
-                    ? ''
-                    : 'var(--good)',
-              )}
-              tip={(i) => {
-                const p = points[i]
-                return (
-                  <>
-                    {new Date(p.date).toLocaleString()}
-                    <br />
-                    {percent(p.percent)} · {number(p.systemWatts)} W · {number(p.temperature)} °C
-                  </>
-                )
-              }}
-            />
-            <div className="between sub">
-              {[0, 0.25, 0.5, 0.75, 1].map((f) => {
-                const p = points[Math.round(f * (points.length - 1))]
-                return (
-                  p && (
-                    <span key={f}>
-                      {range === '24h'
-                        ? time(p.date)
-                        : new Date(p.date).toLocaleDateString(undefined, {
-                            day: 'numeric',
-                            month: 'short',
-                          })}
-                    </span>
-                  )
-                )
-              })}
-            </div>
-            <div className="row sub mt-4">
-              <i className="dot good" />
-              On charger
-              <i className="dot text-[var(--violet)]" />
-              Asleep
-              <div className="grow" />
-              {b.status?.limitPercent && <span>Limit {percent(b.status.limitPercent)}</span>}
-              {b.status?.canChangeLimit && (
-                <button onClick={() => glade.call('system.openChargeLimitSettings')}>Change…</button>
-              )}
-            </div>
-            {tech && (
-              <p className="sub divided mt-3">
-                {number(r?.voltage)} V · {number(r?.amperage)} mA · {number(r?.currentCapacitymAh)} of{' '}
-                {number(r?.capacitymAh)} mAh · {number(r?.designCapacitymAh)} mAh when new
-              </p>
-            )}
-          </section>
-          <div className="trio">
-            {kpis.map((k) => (
-              <div className="card" key={k.title}>
-                <h3 className="row mb-3">
-                  <k.Icon style={{ color: k.colour }} />
-                  {k.title}
-                </h3>
-                <div className="metric">{k.value}</div>
-                <Chart values={k.values} colour={k.colour} unit={k.unit} />
-                <small>{k.note}</small>
+          <AwakeCard />
+          <SleepCard />
+        </>
+      ) : (
+        <>
+          {b.hasBattery && (
+            <>
+              <section className="card">
+                <div className="between">
+                  <div className="hero">{percent(r?.percent)}</div>
+                  <Segmented options={['24h', '7d', '30d'] as const} value={range} onChange={choose} />
+                </div>
+                <Chart
+                  height={170}
+                  values={points.map((p) => p.percent)}
+                  domain={[0, 100]}
+                  colour="var(--good)"
+                  limit={b.status?.limitPercent}
+                  bands={points.map((p, i) =>
+                    b.sleeps.some((s) => s.start <= (points[i + 1]?.date ?? p.date) && s.end >= p.date)
+                      ? 'var(--violet)'
+                      : p.state === 'onBattery'
+                        ? ''
+                        : 'var(--good)',
+                  )}
+                  tip={(i) => {
+                    const p = points[i]
+                    return (
+                      <>
+                        {new Date(p.date).toLocaleString()}
+                        <br />
+                        {percent(p.percent)} · {number(p.systemWatts)} W · {number(p.temperature)} °C
+                      </>
+                    )
+                  }}
+                />
+                <div className="between sub">
+                  {[0, 0.25, 0.5, 0.75, 1].map((f) => {
+                    const p = points[Math.round(f * (points.length - 1))]
+                    return (
+                      p && (
+                        <span key={f}>
+                          {range === '24h'
+                            ? time(p.date)
+                            : new Date(p.date).toLocaleDateString(undefined, {
+                                day: 'numeric',
+                                month: 'short',
+                              })}
+                        </span>
+                      )
+                    )
+                  })}
+                </div>
+                <div className="row sub mt-4">
+                  <i className="dot good" />
+                  On charger
+                  <i className="dot text-[var(--violet)]" />
+                  Asleep
+                  <div className="grow" />
+                  {b.status?.limitPercent && <span>Limit {percent(b.status.limitPercent)}</span>}
+                  {b.status?.canChangeLimit && (
+                    <button onClick={() => glade.call('system.openChargeLimitSettings')}>Change…</button>
+                  )}
+                </div>
+                {tech && (
+                  <p className="sub divided mt-3">
+                    {number(r?.voltage)} V · {number(r?.amperage)} mA · {number(r?.currentCapacitymAh)} of{' '}
+                    {number(r?.capacitymAh)} mAh · {number(r?.designCapacitymAh)} mAh when new
+                  </p>
+                )}
+              </section>
+              <div className="trio">
+                {kpis.map((k) => (
+                  <div className="card" key={k.title}>
+                    <h3 className="row mb-3">
+                      <k.Icon style={{ color: k.colour }} />
+                      {k.title}
+                    </h3>
+                    <div className="metric">{k.value}</div>
+                    <Chart values={k.values} colour={k.colour} unit={k.unit} />
+                    <small>{k.note}</small>
+                  </div>
+                ))}
               </div>
-            ))}
+            </>
+          )}
+          <Suggestions battery />
+          <Energy limit={5} onShowAll={() => setTab('Power')} />
+          <div className="pair">
+            <AwakeCard limit={3} onViewAll={() => setTab('Awake & Sleep')} />
+            <SleepCard limit={3} onViewAll={() => setTab('Awake & Sleep')} />
           </div>
         </>
       )}
-      <Suggestions battery />
-      <Energy />
-      <div className="pair">
-        <section className="card">
-          <h2>Keeping your Mac awake</h2>
-          <p className="sub mb-3">{b.awake?.summary}</p>
-          {b.awake?.holders.map((a) => (
-            <div key={a.id} className="row divided">
-              <div className="grow">
-                <b>{a.name}</b>
-                <p className="sub">
-                  {a.sentence} {tech && a.rawTypes.join(', ')}
-                </p>
-              </div>
-              {a.actionTitle && (
-                <button
-                  onClick={async () =>
-                    notify((await glade.call('battery.performAwakeHolder', { id: a.id })).message)
-                  }
-                >
-                  {a.actionTitle}
-                </button>
-              )}
-            </div>
-          ))}
-        </section>
-        <section className="card">
-          <h2>While it slept</h2>
-          {!b.sleeps.length && <small>{b.sleepsLoaded ? 'No recent sleep recorded' : 'Loading…'}</small>}
-          {b.sleeps.map((s) => (
-            <details key={s.id} className="divided">
-              <summary>
-                {time(s.start)} – {time(s.end)} · {s.wakeSummary}
-              </summary>
-              <p className="sub">
-                {tech ? s.rawReason : s.reason} {s.drain != null && ' · ' + percent(s.drain) + ' used'}
-              </p>
-              {s.wakeCounts.map((w) => (
-                <div className="between sub" key={w.reason}>
-                  {w.reason}
-                  <b>{w.count}</b>
-                </div>
-              ))}
-            </details>
-          ))}
-        </section>
-      </div>
     </div>
   )
 }

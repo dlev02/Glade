@@ -1,7 +1,12 @@
 import { createContext, useContext } from 'react'
 import type { AppStateSnapshot, CommandName, RPC, SectionId } from './types'
+export type AppStatePatch = Partial<Omit<AppStateSnapshot, 'battery' | 'network'>> & {
+  battery?: Partial<AppStateSnapshot['battery']>
+  network?: Partial<AppStateSnapshot['network']>
+}
 type Event =
   | { type: 'state'; payload: AppStateSnapshot }
+  | { type: 'patch'; payload: AppStatePatch }
   | { type: 'command'; name: CommandName; payload?: unknown }
 type Reply = { ok: true; data?: unknown } | { ok: false; error: string }
 declare global {
