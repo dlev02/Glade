@@ -52,7 +52,7 @@ nonisolated struct AppStateSnapshot: Encodable, Sendable {
   let scanState, cleanSelection, cleanState: Fields
   let receipts: [Fields]
   let relief: NullableFields
-  let battery, network, assistant, config, demo: Fields
+  let battery, network, security, assistant, config, demo: Fields
 }
 
 struct SentState: Equatable {
@@ -97,6 +97,7 @@ struct SentState: Equatable {
   var batteryHistoryRevision = UUID()
   var batterySleepsRevision = UUID()
   var batteryHasInitialEnergy = false
+  var securityRevision = UUID()
   var demoKey = ""
 }
 
@@ -118,6 +119,7 @@ extension AppModel {
       receipts: receipts.map(receiptFields), relief: NullableFields(value: relief.map(reliefFields)),
       battery: batteryFields(includeHistory: true, includeSleeps: true, includeEnergy: true),
       network: networkFields(includeHistory: true, includeLittleSnitch: true),
+      security: securityFields,
       assistant: assistantFields, config: configFields, demo: demoFields(screen: screen))
   }
 
@@ -199,6 +201,8 @@ extension AppModel {
     let nPatch = networkPatch(sent: sent, locationStatus: loc)
     if !nPatch.isEmpty { patch.set("network", nPatch) }
 
+    if security.revision != sent.securityRevision { patch.set("security", securityFields) }
+
     if assistantRevision != sent.assistantRevision || configRevision != sent.configRevision {
       patch.set("assistant", assistantFields)
     }
@@ -220,7 +224,7 @@ extension AppModel {
          hasFullDiskAccess, notificationsAllowed, snapshot, history, apps, context, suggestions,
          simulators, alerts, scan, scanState, scanActivity, plan, cleanState, cleanFocus,
          usage, systemVolumesBytes,
-         receipts, relief, battery, network, providers, assistantState, advice, messages,
+         receipts, relief, battery, network, security, providers, assistantState, advice, messages,
          conversationID, savedConversations, config, notesRevision, selectionRevision)
   }
 
@@ -270,6 +274,7 @@ extension AppModel {
       sent.batterySleepsRevision = battery.sleepsRevision
     }
     sent.batteryHasInitialEnergy = sent.batteryHasInitialEnergy || battery.hourEnergy != nil || section == .battery
+    sent.securityRevision = security.revision
     sent.demoKey = demoKey(screen: screen)
   }
 
@@ -302,7 +307,7 @@ extension AppModel {
   private func demoKey(screen: String?) -> String {
     [DemoState.value("demoSettingsTab") ?? "", DemoState.value("demoHighlight") ?? "",
      DemoState.value("demoUsage") ?? "", DemoState.value("demoClean") ?? "",
-     DemoState.value("demoInspector") ?? "", screen ?? ""].joined(separator: "|")
+     DemoState.value("demoInspector") ?? "", DemoState.value("demoSecurityTab") ?? "", screen ?? ""].joined(separator: "|")
   }
 
   private func demoFields(screen: String?) -> Fields {
@@ -310,8 +315,13 @@ extension AppModel {
     if let screen, screen.hasPrefix("settings"), screen != "settings-report" {
       settings = screen == "settings" ? "general" : String(screen.dropFirst("settings-".count))
     }
+    // `-demoSecurityTab malware|permissions`, or a snapshot such as "security-permissions".
+    var securityTab = DemoState.value("demoSecurityTab")
+    if let screen, screen.hasPrefix("security-"), let last = screen.split(separator: "-").last, last != "attention" {
+      securityTab = String(last)
+    }
     return [
-      "highlightTitle": DemoState.value("demoHighlight"), "settingsTab": settings,
+      "highlightTitle": DemoState.value("demoHighlight"), "settingsTab": settings, "securityTab": securityTab,
       "openUsage": DemoState.value("demoUsage") != nil || screen?.hasPrefix("overview-usage") == true,
       "openClean": DemoState.value("demoClean") != nil || screen?.contains("confirm") == true,
       "openInspector": DemoState.value("demoInspector") != nil || screen?.contains("inspector") == true,

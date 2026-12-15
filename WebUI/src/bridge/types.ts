@@ -1,5 +1,5 @@
 export type SectionId =
-  'overview' | 'storage' | 'performance' | 'battery' | 'network' | 'assistant' | 'history'
+  'overview' | 'storage' | 'performance' | 'battery' | 'network' | 'security' | 'assistant' | 'history'
 
 export type CleanLevel = 'careful' | 'balanced' | 'aggressive'
 export type ActionMode = 'ask' | 'auto' | 'full'
@@ -69,15 +69,130 @@ export interface AppStateSnapshot {
   relief: ReliefSessionDTO | null
   battery: BatterySectionDTO
   network: NetworkSectionDTO
+  security: SecuritySectionDTO
   assistant: AssistantSectionDTO
   config: ConfigSectionDTO
 
   demo: {
     highlightTitle?: string
     settingsTab?: string
+    securityTab?: string
     openUsage?: boolean
     openClean?: boolean
     openInspector?: boolean
+  }
+}
+
+export type SecurityRisk = 'clean' | 'review' | 'suspicious'
+
+export interface SecurityCheckDTO {
+  id: string
+  title: string
+  status: 'enabled' | 'disabled' | 'warning' | 'unknown'
+  summary: string
+  detail: string
+  settingsURL?: string
+}
+
+export interface XProtectDTO {
+  version?: string
+  installed?: string
+  launchScans?: boolean
+  backgroundScans?: boolean
+  log?: {
+    entries: number
+    from?: string
+    to?: string
+    filesChecked: number
+    backgroundScans: number
+    lastBackgroundScan?: string
+    lastUpdateCheck?: string
+    updateResult?: string
+    detections: { id: string; date?: string; text: string }[]
+  }
+}
+
+export interface StartupItemDTO {
+  id: string
+  source: string
+  sourceTitle: string
+  name: string
+  developer?: string
+  path?: string
+  executable?: string
+  arguments: string[]
+  signing?: { kind: string; title: string; teamID?: string; authority?: string }
+  enabled?: boolean
+  risk: SecurityRisk
+  reasons: string[]
+  settingsURL: string
+}
+
+export interface SecurityFindingDTO {
+  id: string
+  kind: 'app' | 'download' | 'hiddenProgram' | 'startupItem' | 'xprotect' | 'ruleMatch'
+  risk: SecurityRisk
+  title: string
+  detail: string
+  path?: string
+  actions: ('reveal' | 'loginItems' | 'profiles' | 'softwareUpdate')[]
+  mayTrash: boolean
+}
+
+export interface PermissionGroupDTO {
+  id: string
+  title: string
+  detail: string
+  settingsURL: string
+  keptPerUser: boolean
+  grants: {
+    id: string
+    name: string
+    bundleID?: string
+    path?: string
+    access: 'allowed' | 'limited'
+    detail?: string
+    modified?: string
+  }[]
+}
+
+export interface SecuritySectionDTO {
+  loaded: boolean
+  refreshing: boolean
+  scanning: boolean
+  summary?: string
+  checks: SecurityCheckDTO[]
+  limits: string
+  littleSnitchInstalled: boolean
+  scanners: { id: string; title: string; installed: boolean; readsAppleRules: boolean }[]
+  xprotect?: XProtectDTO
+  startup?: {
+    read: string
+    summary: string
+    loginItemsRead: boolean
+    skippedProtected: number
+    loginItemsURL: string
+    items: StartupItemDTO[]
+  }
+  permissions?: {
+    read: string
+    needsFullDiskAccess: boolean
+    fullDiskAccessURL: string
+    groups: PermissionGroupDTO[]
+  }
+  scan?: {
+    started: string
+    finished: string
+    summary: string
+    suspicious: number
+    review: number
+    findings: SecurityFindingDTO[]
+    checked: { apps: number; downloads: number; otherFiles: number; startupItems: number; skippedProtected: number }
+    deep?: { scanner: string; filesScanned: number; matches: number; seconds: number; problem?: string }
+    unsignedApps: string[]
+    loginItemsURL: string
+    profilesURL: string
+    softwareUpdateURL: string
   }
 }
 
@@ -962,6 +1077,10 @@ export interface RPC {
   'network.forgetRouterAccess': [{ host: string }, {}]
   'network.importLittleSnitch': [Record<string, never>, { error: string | null }]
   'network.reviewLittleSnitch': [Record<string, never>, {}]
+  'security.refresh': [Record<string, never>, {}]
+  'security.scan': [{ deep?: boolean; loginItems?: boolean }, {}]
+  'security.openSettingsPane': [{ url: string }, {}]
+  'security.revealPath': [{ path: string }, {}]
   'assistant.ask': [{ question: string }, {}]
   'assistant.askEdited': [{ messageId: string; question: string }, {}]
   'assistant.clearConversation': [Record<string, never>, {}]

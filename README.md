@@ -26,7 +26,7 @@ Setup opens by itself the first time, and again from **Help > Set Up Glade…**.
 
 ## Use
 
-The window has seven sections: **Overview**, **Storage**, **Performance**, **Battery**, **Network**, **Assistant** and **History**, arranged in a collapsible sidebar (full width or compact icon rail with `⌥⌘S`) with integrated Assistant conversations, an inline storage meter with a category breakdown on hover, and **Quick Open** (`⌘K`) to jump straight to any section, action, finding, running app, conversation or receipt. Glade also lives in the menu bar, so closing the window leaves it running.
+The window has eight sections: **Overview**, **Storage**, **Performance**, **Battery**, **Network**, **Security**, **Assistant** and **History**, arranged in a collapsible sidebar (full width or compact icon rail with `⌥⌘S`) with integrated Assistant conversations, an inline storage meter with a category breakdown on hover, and **Quick Open** (`⌘K`) to jump straight to any section, action, finding, running app, conversation or receipt. Glade also lives in the menu bar, so closing the window leaves it running.
 
 ### Storage
 
@@ -97,6 +97,16 @@ Whether your connection is healthy and, if not, where the trouble is: your Wi-Fi
 
 If you use Little Snitch, export a backup from it (File › Create Backup) and import it on Network. Glade lists what stands out: rules that let any app reach any server, duplicates, conflicts, rules for apps you've removed. **Review with Assistant** explains them and suggests changes, with new rules as a file you import into Little Snitch as a group that starts switched off. Glade never reads or changes Little Snitch itself.
 
+### Security
+
+Whether macOS's own protections are on, what starts by itself, and which apps you've given sensitive permissions. Glade only reads here: it changes no setting and removes nothing, and each row has a button that opens the right pane of System Settings.
+
+**Protections** is a checklist: FileVault, Gatekeeper, System Integrity Protection, XProtect (Apple's built-in malware protection, with its definitions and when they were updated), automatic security updates, the firewall and stealth mode. Something off that matters is marked; the firewall being off is an ordinary choice and shown as one.
+
+**Malware & Startup** has a check you start yourself. It reads XProtect's recent log, looks at who signed each app, and looks in Downloads and the temporary and Shared folders for programs dressed up as documents, downloaded scripts and hidden programs. **Starts by Itself** lists launch agents and daemons, helper tools, system extensions and configuration profiles for the whole Mac, each with who signed its program and anything that stands out: a program that changed after it was signed or whose certificate Apple withdrew, one that is missing, one that runs from a temporary, Shared or hidden folder, a command that downloads something and runs it. Your own login items come from macOS's list, which asks for your password first, so they're added only when you press **Include Login Items…**. Everything is checked on this Mac and nothing is sent anywhere. It isn't an antivirus and can't promise a Mac is clean; "looks suspicious" is a sign to look, not a verdict. If you've installed YARA-X or YARA yourself, **Deeper Check** also runs Apple's own XProtect rules over Downloads and startup programs. Glade never installs or downloads a scanner.
+
+**App Permissions** lists the apps allowed Full Disk Access, Screen Recording, Accessibility and Input Monitoring, with **Manage in System Settings** beside each. It needs Full Disk Access to read macOS's list. Camera, Microphone, Files & Folders and Automation are kept in a part of your Library that Glade never opens, so for those it links to System Settings instead.
+
 ### Assistant
 
 ![The Assistant section: a question about the Mac and the answer, and a storage plan the AI refined with its reasons](docs/images/assistant.png)
@@ -156,10 +166,14 @@ Every command accepts `--json`, and nothing is removed without `--confirm`.
 | `glade network check <site>` | Is one service slow, or your connection? Compares it with apple.com. |
 | `glade network router` | What your router reports (AT&T gateways): the line, its speed and the devices on your network. |
 | `glade network test` | Says what a speed test would use; add `--confirm` to run macOS's own test. |
+| `glade security` | macOS's protections: FileVault, Gatekeeper, System Integrity Protection, XProtect, security updates, the firewall. Changes nothing. |
+| `glade security scan` | A malware check on this Mac: XProtect's log, startup items, who signed your apps, suspicious downloads. `--deep` adds Apple's XProtect rules if you installed YARA-X or YARA. Removes nothing. |
+| `glade security persistence` | Everything set to start by itself, who signed it and what stands out. `--login-items` adds your own (macOS asks for your password). |
+| `glade security permissions` | Which apps have Full Disk Access, Screen Recording, Accessibility and Input Monitoring. |
 | `glade notes`, `glade rules` | What the Assistant remembers; apps whose leftovers are always cleared. `add` and `remove` change them. |
 | `glade protect check <path>` | Why a path is or isn't off limits. |
 | `glade doctor` | Permissions and what Glade can't see; when space is low, what a clean would free. |
-| `glade show storage` | Open the window on overview, storage, performance, battery, network, assistant or history. |
+| `glade show storage` | Open the window on overview, storage, performance, battery, network, security, assistant or history. |
 
 Run `glade --help` for the rest.
 
@@ -167,7 +181,7 @@ Run `glade --help` for the rest.
 
 Agents don't need `rm`, `du` or `kill`: Glade does the measuring and removing, inside its rules. `glade guide` prints a briefing written for agents: the safety model, the commands, and how to judge what to quit. Ask your agent to read it first.
 
-Glade is also an MCP server, with tools to diagnose the Mac in one call (`glade_diagnose`), measure whole-disk usage (`glade_usage`), scan, plan, clean (a dry run unless confirmed), undo and check a path:
+Glade is also an MCP server, with tools to diagnose the Mac in one call (`glade_diagnose`), measure whole-disk usage (`glade_usage`), read macOS's protections, startup items and app permissions (`glade_security`, `glade_persistence`, `glade_permissions`; none of them changes anything), scan, plan, clean (a dry run unless confirmed), undo and check a path:
 
 ```sh
 claude mcp add glade -- glade mcp

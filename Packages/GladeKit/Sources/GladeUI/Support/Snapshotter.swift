@@ -19,12 +19,13 @@ public enum Snapshotter {
     "performance", "performance-empty", "performance-everything", "performance-pressure",
     "performance-relief", "performance-selected", "performance-suggestions",
     "popover-battery", "popover-suggestion",
+    "security", "security-attention", "security-attention-malware", "security-malware", "security-permissions",
     "settings", "settings-advanced", "settings-alerts", "settings-assistant",
     "settings-general", "settings-network", "settings-protection", "settings-report",
     "settings-search", "setup", "setup-done",
     "storage", "storage-advice", "storage-confirm", "storage-empty",
     "storage-everything", "storage-inspector", "storage-minimum", "storage-review",
-    "storage-scanning", "window", "window-battery", "window-network",
+    "storage-scanning", "window", "window-battery", "window-network", "window-security",
   ]
 
   public enum SnapshotError: Error, LocalizedError {
@@ -87,6 +88,12 @@ public enum Snapshotter {
     model.section = screen.split(separator: "-").compactMap { AppModel.Section(rawValue: String($0)) }.first ?? section
     if screen == "window-battery" { model.section = .battery }
     if screen == "window-network" { model.section = .network }
+    if screen == "window-security" { model.section = .security }
+    if live, model.section == .security {
+      model.loadSecuritySample(await SampleData.liveSecurity())
+    } else {
+      model.loadSecuritySample(SampleData.sampleSecurity(screen.hasPrefix("security-attention") ? .attention : .healthy))
+    }
     model.loadBatterySample(SampleData.sampleBattery(.charging))
 
     // The native menu bar preview never needs a WebContent process.

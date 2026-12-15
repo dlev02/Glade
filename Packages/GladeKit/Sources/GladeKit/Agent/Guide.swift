@@ -121,6 +121,21 @@ public enum Guide {
 
     Data used covers only the time Glade’s app was open (`coverage` is the share of the period it saw) and includes local traffic, so it isn’t the provider’s bill. If nothing is recorded, the person’s app may be an older version or not running; say so rather than guessing.
 
+    ## Security
+
+    ```
+    glade security --json                 # macOS’s protections: FileVault, Gatekeeper, System Integrity Protection, XProtect, security updates, firewall (MCP: glade_security)
+    glade security persistence --json     # what starts by itself and is worth a look; --all for every item (MCP: glade_persistence)
+    glade security scan --json            # a malware check, about half a minute; --quick skips XProtect’s log (MCP: glade_security with scan)
+    glade security permissions --json     # apps with Full Disk Access, Screen Recording, Accessibility, Input Monitoring (MCP: glade_permissions)
+    ```
+
+    All of it is read only: nothing here removes, quarantines or switches anything, and there is no `--confirm`. To act, give the person the item’s `path` (or a protection’s `settingsURL`, which opens the right pane of System Settings) and let them decide; never delete a startup item or an app yourself because Glade flagged it.
+
+    Reading the output: a protection is `enabled`, `disabled` (an ordinary choice, such as the firewall on a home network), `warning` (off and worth mentioning: FileVault, Gatekeeper, System Integrity Protection, XProtect, security updates) or `unknown` (Glade couldn’t tell; say so rather than guessing). A startup item’s risk is `clean`, `review` or `suspicious`, with reasons in plain words. `suspicious` means look, not malware: an unsigned helper from a developer tool or a leftover whose app was removed (“its program is missing”) is far more common than anything hostile. A certificate Apple withdrew, a program that changed after it was signed, or a command that downloads something and runs it deserve a closer look. Name the item, the reason and where it lives, and say what the person can check; don’t tell them their Mac is infected, and don’t tell them it is clean either. Glade isn’t an antivirus.
+
+    What isn’t covered: the person’s own login items and `~/Library/LaunchAgents` (a protected area) are listed only with `--login-items`, which makes macOS ask for an administrator’s password, so it works at the Mac and never through MCP; without it `loginItemsRead` is false. Camera, Microphone, Files & Folders and Automation permissions live in a protected area and are never read: send the person to System Settings for those. `permissions` needs Full Disk Access for the app running `glade`; `needsFullDiskAccess` says when it’s missing. `scan --deep` runs Apple’s own XProtect rules through YARA-X or YARA only if the person already installed one; never install a scanner to make it work.
+
     ## Notes and rules
 
     ```
@@ -141,7 +156,7 @@ public enum Guide {
     ## Showing the person
 
     ```
-    glade show storage      # open Glade’s window on overview, storage, performance, battery, network, assistant or history
+    glade show storage      # open Glade’s window on overview, storage, performance, battery, network, security, assistant or history
     ```
 
     When you’ve found something worth a look, open the matching section so the person sees it in the app. This brings Glade in front of what they’re doing, so do it once, when there’s something to see; `--background` changes the section without coming forward.

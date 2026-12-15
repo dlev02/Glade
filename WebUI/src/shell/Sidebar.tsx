@@ -10,6 +10,7 @@ import {
   Pin,
   Search,
   Settings,
+  Shield,
   Sparkles,
   SquarePen,
   Wifi,
@@ -26,6 +27,7 @@ export const sections = {
   performance: Activity,
   battery: Battery,
   network: Wifi,
+  security: Shield,
   assistant: Sparkles,
   history: History,
 }

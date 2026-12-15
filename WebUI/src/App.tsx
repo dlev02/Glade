@@ -13,6 +13,7 @@ import Overview from './screens/overview/OverviewScreen'
 import Performance from './screens/performance/PerformanceScreen'
 import Battery from './screens/battery/BatteryScreen'
 import Network, { RouterAccessModal, SpeedModal } from './screens/network/NetworkScreen'
+import Security from './screens/security/SecurityScreen'
 import Storage from './screens/storage/StorageScreen'
 import StorageInspector from './screens/storage/StorageInspector'
 import AssistantInspector from './screens/assistant/AssistantInspector'
@@ -33,6 +34,7 @@ const screens = {
   performance: Performance,
   battery: Battery,
   network: Network,
+  security: Security,
   storage: Storage,
   assistant: Assistant,
   history: History,
@@ -42,6 +44,7 @@ const inspectors = {
   performance: Pulse,
   battery: Pulse,
   network: Pulse,
+  security: Pulse,
   storage: StorageInspector,
   assistant: AssistantInspector,
   history: HistoryInspector,

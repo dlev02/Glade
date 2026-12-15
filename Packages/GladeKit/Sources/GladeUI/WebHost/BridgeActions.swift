@@ -60,6 +60,7 @@ extension GladeBridge {
       case "storage", "usage": return try await storage(method, p)
       case "perf", "relief", "battery": return try await performance(method, p)
       case "network": return try await network(method, p)
+      case "security": return try await security(method, p)
       case "assistant": return try await assistant(method, p)
       case "settings": return try await settings(method, p)
       default: throw RequestError.invalid
@@ -222,6 +223,24 @@ extension GladeBridge {
       let id = try p.id
       guard let holder = model.battery.awake?.holders.first(where: { $0.id == id }) else { throw RequestError.stale }
       return ["message": await model.perform(holder)]
+    default: throw RequestError.invalid
+    }
+    return [:]
+  }
+
+  /// The Security section reads and points; it changes nothing. A settings link must be
+  /// one of its own panes, and a file one it named itself.
+  private func security(_ method: String, _ p: Parameters) async throws -> Fields {
+    switch method {
+    case "security.refresh":
+      await model.refreshSecurity()
+    case "security.scan":
+      guard !model.isDemo else { throw RequestError.sample }
+      model.startSecurityScan(deep: p.values["deep"] as? Bool ?? false, loginItems: p.values["loginItems"] as? Bool ?? false)
+    case "security.openSettingsPane":
+      guard model.openSecuritySettings(try p.require("url")) else { throw RequestError.invalid }
+    case "security.revealPath":
+      guard model.revealSecurityPath(try p.require("path")) else { throw RequestError.stale }
     default: throw RequestError.invalid
     }
     return [:]

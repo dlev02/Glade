@@ -9,7 +9,7 @@ import SwiftUI
 @Observable
 public final class AppModel {
   public enum Section: String, CaseIterable, Identifiable, Sendable {
-    case overview, storage, performance, battery, network, assistant, history
+    case overview, storage, performance, battery, network, security, assistant, history
 
     public var id: String { rawValue }
 
@@ -21,6 +21,7 @@ public final class AppModel {
       // A Mac without a battery still has energy to show.
       case .battery: BatteryReader.hasBattery ? "Battery" : "Energy"
       case .network: "Network"
+      case .security: "Security"
       case .assistant: "Assistant"
       case .history: "History"
       }
@@ -33,6 +34,7 @@ public final class AppModel {
       case .performance: "waveform.path.ecg"
       case .battery: BatteryReader.hasBattery ? "battery.75percent" : "bolt"
       case .network: "wifi"
+      case .security: "lock.shield"
       case .assistant: "sparkles"
       case .history: "clock.arrow.trianglehead.counterclockwise.rotate.90"
       }
@@ -164,6 +166,11 @@ public final class AppModel {
   @ObservationIgnored let batteryWork = BatteryWork()
   /// The connection, latency, traffic, data used and speed tests, while Network shows.
   public internal(set) var network = NetworkState()
+  /// macOS’s protections, startup items, app permissions and the last malware check;
+  /// kept up to date in AppModel+Security.
+  public internal(set) var security = SecurityState()
+  /// Set when the section shows sample readings, so nothing real is read over them.
+  @ObservationIgnored var securityFrozen = false
   @ObservationIgnored let networkWork = NetworkWork()
   /// Bumped when the Assistant’s notes change, so lists of them redraw.
   var notesRevision = 0
@@ -348,6 +355,8 @@ public final class AppModel {
         loadSample(sample)
         loadNetworkSample(SampleData.sampleNetwork(.healthy))
         loadBatterySample(SampleData.sampleBattery(.charging))
+        // `-demoSecurity attention` shows the section with something suspicious found.
+        loadSecuritySample(SampleData.sampleSecurity(DemoState.value("demoSecurity") == "attention" ? .attention : .healthy))
         // `-demoSetup YES` shows Setup over the sample data.
         if DemoState.value("demoSetup") != nil { showsSetup = true }
         // `-demoSetup signin` shows it with no AI ready yet, only one to sign in to.

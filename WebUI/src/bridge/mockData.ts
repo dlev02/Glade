@@ -462,6 +462,48 @@ const s: AppStateSnapshot = {
     },
     littleSnitchInstalled: true,
   },
+  security: {
+    loaded: true,
+    refreshing: false,
+    scanning: false,
+    summary: 'macOS’s protections are on.',
+    limits:
+      'Glade checks Apple’s XProtect, what starts by itself and who signed your apps, all on this Mac. It isn’t an antivirus and can’t promise a Mac is clean.',
+    littleSnitchInstalled: true,
+    checks: [
+      { id: 'filevault', title: 'FileVault', status: 'enabled', summary: 'On', detail: 'Encrypts everything on this Mac’s disk, so nobody can read it without your password.', settingsURL: 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?FileVault' },
+      { id: 'gatekeeper', title: 'Gatekeeper', status: 'enabled', summary: 'On', detail: 'Checks that apps come from the App Store or a developer Apple knows.', settingsURL: 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security' },
+      { id: 'xprotect', title: 'XProtect', status: 'enabled', summary: 'On · definitions 5377', detail: 'Apple’s built-in malware protection.' },
+      { id: 'firewall', title: 'Firewall', status: 'disabled', summary: 'Off', detail: 'Blocks incoming connections you didn’t ask for.', settingsURL: 'x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall' },
+    ],
+    scanners: [
+      { id: 'yr', title: 'YARA-X', installed: false, readsAppleRules: true },
+      { id: 'clamscan', title: 'ClamAV', installed: false, readsAppleRules: false },
+    ],
+    xprotect: { version: '5377', installed: date(60 * 24 * 12), launchScans: true, backgroundScans: true },
+    startup: {
+      read: date(),
+      summary: '1 of 3 startup items is worth a look.',
+      loginItemsRead: false,
+      skippedProtected: 0,
+      loginItemsURL: 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension',
+      items: [
+        { id: 'launchAgent:com.example.printhelper', source: 'launchAgent', sourceTitle: 'Launch Agent', name: 'com.example.printhelper', path: '/Library/LaunchAgents/com.example.printhelper.plist', executable: '/Library/Application Support/Example Print/PrintHelper', arguments: [], signing: { kind: 'missingBinary', title: 'Program missing' }, enabled: true, risk: 'review', reasons: ['The program it starts is no longer on this Mac. It is probably left over from something you removed.'], settingsURL: 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension' },
+        { id: 'launchDaemon:com.docker.vmnetd', source: 'launchDaemon', sourceTitle: 'Launch Daemon', name: 'com.docker.vmnetd', developer: 'Docker Inc', path: '/Library/LaunchDaemons/com.docker.vmnetd.plist', arguments: [], enabled: true, risk: 'clean', reasons: [], settingsURL: 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension' },
+        { id: 'loginItem:Raycast', source: 'loginItem', sourceTitle: 'Login Item', name: 'Raycast', developer: 'Raycast Technologies Inc.', path: '/Applications/Raycast.app', arguments: [], enabled: true, risk: 'clean', reasons: [], settingsURL: 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension' },
+      ],
+    },
+    permissions: {
+      read: date(),
+      needsFullDiskAccess: false,
+      fullDiskAccessURL: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+      groups: [
+        { id: 'fullDiskAccess', title: 'Full Disk Access', detail: 'Can read every file on this Mac, including Mail, Messages and other apps’ data.', settingsURL: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles', keptPerUser: false, grants: [{ id: 'fullDiskAccess:com.apple.Terminal', name: 'Terminal', bundleID: 'com.apple.Terminal', path: '/System/Applications/Utilities/Terminal.app', access: 'allowed', modified: date(60 * 24 * 270) }] },
+        { id: 'screenRecording', title: 'Screen Recording', detail: 'Can see and record what is on your screen.', settingsURL: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture', keptPerUser: false, grants: [{ id: 'screenRecording:us.zoom.xos', name: 'zoom.us', bundleID: 'us.zoom.xos', path: '/Applications/zoom.us.app', access: 'limited', modified: date(60 * 24 * 90) }] },
+        { id: 'camera', title: 'Camera', detail: 'Can use the camera.', settingsURL: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera', keptPerUser: true, grants: [] },
+      ],
+    },
+  },
   assistant: {
     state: { status: 'idle' },
     conversationID: '0',
@@ -770,6 +812,22 @@ export function mock(method: keyof RPC, p: Record<string, unknown>): unknown {
       break
     case 'network.reviewLittleSnitch':
       s.section = 'assistant'
+      break
+    case 'security.scan':
+      s.security.scanning = true
+      later(() => {
+        s.security.scanning = false
+        s.security.scan = {
+          started: date(), finished: date(), summary: 'Nothing looks like malware.', suspicious: 0, review: 0, findings: [],
+          checked: { apps: 86, downloads: 214, otherFiles: 37, startupItems: 3, skippedProtected: 3 }, unsignedApps: [],
+          loginItemsURL: '', profilesURL: '', softwareUpdateURL: '',
+        }
+        if (p.loginItems && s.security.startup) s.security.startup.loginItemsRead = true
+      })
+      break
+    case 'security.refresh':
+    case 'security.openSettingsPane':
+    case 'security.revealPath':
       break
     case 'assistant.setPinned':
       if (chat) chat.pinned = !!p.pinned

@@ -34,6 +34,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
     "assistant.setPinned", "assistant.setUnread", "assistant.deleteConversation", "assistant.deleteConversations",
     "assistant.setProposalTicked", "assistant.declineAction",
     "network.dismissSetup",
+    "security.scan",
   ]
 
   init(model: AppModel, updater: UpdaterHooks, snapshot: String? = nil) {
@@ -168,6 +169,7 @@ final class GladeBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigation
       model.trafficAppeared()
     case .battery: model.batteryAppeared()
     case .network: model.networkAppeared()
+    case .security: model.securityAppeared()
     default: break
     }
   }
