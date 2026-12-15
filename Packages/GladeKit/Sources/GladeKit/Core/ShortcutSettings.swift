@@ -53,7 +53,7 @@ public struct HotkeySpec: Codable, Sendable, Equatable, Hashable {
     "⌥⌘M": "Minimise All", "⌥⌘V": "Move Here in Finder", "⌥⌘T": "Show or Hide the Toolbar",
     "⌥⌘F": "Search in many apps",
     "⌘1": "Overview", "⌘2": "Storage", "⌘3": "Performance", "⌘4": "Battery", "⌘5": "Network",
-    "⌘6": "Assistant", "⌘7": "History",
+    "⌘6": "Security", "⌘7": "Assistant", "⌘8": "History",
     "⇧⌘3": "Screenshot", "⇧⌘4": "Screenshot", "⇧⌘5": "Screenshot",
     "⌃⌘F": "Full Screen", "⌃⌘Q": "Lock Screen", "⌃⌘D": "Look Up",
   ]
