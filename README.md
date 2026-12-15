@@ -1,6 +1,6 @@
 # Glade
 
-Glade shows what is using your Mac's storage, memory, processors, graphics, battery and network, and clears it safely. It knows where caches, build data, simulators, package downloads, AI models and agent history pile up, says how each one comes back if removed, and never goes near your keys, mail, photos or cloud folders. Your own AI (Claude Code, Codex and others) can help it decide, and coding agents can drive it from the command line.
+Glade shows what is using your Mac's storage, memory, processors, graphics, battery and network, and clears it safely. It knows where caches, build data, simulators, package downloads, AI models and agent history pile up, says how each one comes back if removed, and never goes near your keys, mail or cloud folders. It looks in your Photos library only when you ask it to. Your own AI (Claude Code, Codex and others) can help it decide, and coding agents can drive it from the command line.
 
 ![The Glade window on the Overview section: free space, memory pressure, processor and graphics use, and what a clean would free](docs/images/overview.png)
 
@@ -32,7 +32,9 @@ The window has seven sections: **Overview**, **Storage**, **Performance**, **Bat
 
 ![The Storage section: findings grouped by category, each with its size, when it was last used and how it comes back](docs/images/storage.png)
 
-**Scan Now** (Command-R) measures the known locations and lists what can go, by category. **Scan Including Duplicates** (Shift-Command-R) also looks for identical files in your own folders, which takes longer. A scan reads names, sizes and dates; it changes nothing.
+Storage has four tabs: **Cleanup**, **Storage Map**, **Duplicates & Photos** and **Apps & Extensions**.
+
+**Scan Storage** (Command-R) measures the known locations and lists what can go, by category. **Deep Scan** (Shift-Command-R) also looks for identical files and photos that look alike in your own folders, which takes longer. A scan reads names, sizes and dates; a deep scan also reads the files it compares. Neither changes anything.
 
 Every finding says how it comes back:
 
@@ -62,6 +64,22 @@ To free only some rows, highlight them (Shift- or Command-click), then right-cli
 Some apps, Adobe's above all, put parts across the system that only their own uninstaller removes. For those Glade shows **Open Uninstaller** instead of a tick box; scan again afterwards and App Leftovers lists anything it left. Apps that belong to the system account, which includes most App Store apps, need your password to move. Glade never asks for it: it asks Finder to move the app, and Finder shows its own password or Touch ID prompt. The first time, macOS asks whether Glade may control Finder. Glade itself and macOS's own apps aren't listed.
 
 On Overview, **Disk Usage** opens a list of everything on the disk, folder by folder: your home folder, apps, macOS and its downloads, system data. It reads names and sizes only and never measures protected folders. A folder in your Library that belongs to an app says whose it is, or that no installed app uses it. Right-click a row, or use the button that appears when you point at it, to **Move to Trash…** (when it's yours to remove; otherwise the menu says why not), **Uninstall…** an app, or **Show in Storage**. This works in the window only: there is no command for it, so an agent can never name a folder for Glade to remove.
+
+### Storage Map
+
+Everything on the disk drawn to scale: each folder is a tile as big as the space it takes. Click a tile or a row to go inside, and use the path above the map to come back out. **What Grew** compares this measurement with an earlier one Glade kept and shows where the space went; **Unused 1 yr+** shows big folders where nothing has changed for a year. Below the map, **System Data** says how much space macOS can free by itself (purgeable space) and lists the local snapshots it is keeping. Right-click any folder, here or in Overview's Disk Usage, to **Protect This Folder**, move it to the Trash when it's yours to remove, uninstall an app, or show it in Finder.
+
+Glade judges "unused" by when anything inside last changed, which is what macOS records reliably. A folder you only read from can look unused.
+
+### Duplicates & Photos
+
+After a **Deep Scan**, this tab lists **Exact Duplicates** (files that are the same byte for byte: any file of 1 MB or more, and pictures of 100 KB or more), **Similar Photos** (pictures in Pictures, Desktop and Downloads that look almost the same), **Bursts** (three or more shots within seconds of each other) and **Old Screenshots** (older than 90 days, a month at a time). Each set is shown side by side with its size, dimensions and date. Glade marks the one it would **Keep**: the sharpest, largest original. **Keep This** on another picture swaps it. Nothing is ticked for you, one copy of every set always stays whatever you tick, and what you remove goes to the Trash, so **Put Back** returns it.
+
+**Scan Photos Library** is separate and off until you press it. macOS asks whether Glade may use your Photos library; if you allow it, Glade asks Photos for small versions of the pictures already on this Mac and compares them here. It never opens the library's files, never downloads anything from iCloud, and keeps nothing afterwards. Deleting is done by Photos: it shows its own confirmation, and the photos go to **Recently Deleted** in Photos for 30 days. These don't appear in Glade's History, because Photos keeps them, not the Trash.
+
+### Apps & Extensions
+
+**Apps** lists what's installed, biggest or least used first. **Reset App…** moves an app's settings, caches and data to the Trash and leaves the app, for when one misbehaves; **Put Back** undoes it. **Updates** shows which apps have a newer version: for apps installed with Homebrew, Glade asks Homebrew and gives you the command to copy; it never installs an update itself. Apps from the App Store and apps that update themselves are listed so you know where their updates come from. **Leftovers** is what apps you removed left behind. **Extensions** lists Safari and app extensions, Quick Look, Spotlight and audio plug-ins, preference panes, screen savers and editor extensions, with whether macOS has each switched on. A plug-in in your own Library can go to the Trash from here; ones that came inside an app go when you uninstall the app.
 
 ### What Glade never touches
 
@@ -136,7 +154,10 @@ Every command accepts `--json`, and nothing is removed without `--confirm`.
 | Command | What it does |
 | --- | --- |
 | `glade scan` | What's reclaimable, by category. Changes nothing. |
-| `glade usage` | Everything on the disk, folder by folder, biggest first. Changes nothing. |
+| `glade usage` | Everything on the disk, folder by folder, biggest first. `--grew` lists the folders that got bigger since an earlier measurement, `--unused` the big ones untouched for a year. Changes nothing. |
+| `glade photos` | Duplicate files, photos that look alike, bursts and old screenshots from the last deep scan (`--scan` runs one). `glade photos keep <id> <number>` chooses which copy stays; `glade clean --ids <id>` moves the others to the Trash. |
+| `glade extensions` | Safari and app extensions, plug-ins, screen savers and editor extensions, with sizes and whether each is on. Changes nothing. |
+| `glade updates` | Which apps have a newer version, with the Homebrew command for each. Installs nothing. |
 | `glade plan --level careful` | What that level would remove. Changes nothing. |
 | `glade clean --level careful` | A dry run; add `--confirm` to remove. Also `--ids <id>…` for chosen findings. |
 | `glade installed` | Every app with its size, when it was last opened, where it came from and whether it has its own uninstaller. `--unused <days>`, `--sort size\|opened`. |

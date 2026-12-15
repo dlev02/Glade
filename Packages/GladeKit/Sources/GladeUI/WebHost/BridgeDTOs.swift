@@ -302,7 +302,7 @@ extension AppModel {
   private func demoKey(screen: String?) -> String {
     [DemoState.value("demoSettingsTab") ?? "", DemoState.value("demoHighlight") ?? "",
      DemoState.value("demoUsage") ?? "", DemoState.value("demoClean") ?? "",
-     DemoState.value("demoInspector") ?? "", screen ?? ""].joined(separator: "|")
+     DemoState.value("demoInspector") ?? "", DemoState.value("demoStorageTab") ?? "", screen ?? ""].joined(separator: "|")
   }
 
   private func demoFields(screen: String?) -> Fields {
@@ -310,8 +310,11 @@ extension AppModel {
     if let screen, screen.hasPrefix("settings"), screen != "settings-report" {
       settings = screen == "settings" ? "general" : String(screen.dropFirst("settings-".count))
     }
+    // `storage-map-grew` opens Storage on its Map tab showing What Grew, and so on.
+    var storageTab = DemoState.value("demoStorageTab")
+    if let screen, let tab = Snapshotter.storageTabs[screen] { storageTab = tab }
     return [
-      "highlightTitle": DemoState.value("demoHighlight"), "settingsTab": settings,
+      "highlightTitle": DemoState.value("demoHighlight"), "settingsTab": settings, "storageTab": storageTab,
       "openUsage": DemoState.value("demoUsage") != nil || screen?.hasPrefix("overview-usage") == true,
       "openClean": DemoState.value("demoClean") != nil || screen?.contains("confirm") == true,
       "openInspector": DemoState.value("demoInspector") != nil || screen?.contains("inspector") == true,
@@ -398,6 +401,12 @@ extension AppModel {
 
   private func findingFields(_ f: Finding) -> Fields {
     let app = f.app.map { Fields($0, adding: ["sourceTitle": $0.source.title, "dataBytes": $0.dataBytes]) }
+    let copies = f.duplicateCopies?.map { copy -> Fields in
+      Fields(copy, adding: [
+        "name": (copy.path as NSString).lastPathComponent,
+        "folder": Redactor.tilde((copy.path as NSString).deletingLastPathComponent),
+      ])
+    }
     return [
       "id": f.id, "ruleID": f.ruleID, "category": f.category, "title": f.title, "detail": f.detail, "paths": f.paths,
       "locationText": f.locationText, "lastUsed": f.lastUsed, "lastUsedText": f.lastUsedText, "bytes": f.bytes, "fileCount": f.fileCount,
@@ -408,6 +417,7 @@ extension AppModel {
       "recoveryTitle": f.recovery.title, "recoveryExplanation": f.recovery.explanation,
       "goesToTrash": f.goesToTrash(config), "removalText": f.removalText(config),
       "selected": isSelected(f.id), "reason": reason(for: f.id), "app": app,
+      "copies": copies, "windowOnly": ScanEngine.windowOnlyRules.contains(f.ruleID),
     ]
   }
 
@@ -722,11 +732,21 @@ extension AppModel {
         "listedBytes": listed[n.path ?? ""] ?? 0, "removalAllowed": a.removal.map { $0 == .allowed },
         "removalRefusal": refusal, "owner": a.owner, "unscannedApp": a.unscannedApp,
       ]
-      return ["id": n.id, "title": n.title, "path": n.path, "bytes": n.bytes, "unlistedBytes": n.unlistedBytes, "children": n.children.map(visit)]
+      return ["id": n.id, "title": n.title, "path": n.path, "bytes": n.bytes, "unlistedBytes": n.unlistedBytes,
+              "lastUsed": n.lastUsed, "deltaBytes": n.deltaBytes, "previousBytes": n.previousBytes,
+              "unused": n.isUnusedOneYear(), "children": n.children.map(visit)]
+    }
+    func brief(_ n: UsageNode) -> Fields {
+      ["id": n.id, "title": n.title, "path": n.path, "bytes": n.bytes, "deltaBytes": n.deltaBytes, "lastUsed": n.lastUsed,
+       "location": n.path.map { Redactor.tilde(($0 as NSString).deletingLastPathComponent) }]
     }
     let areas = (isMeasuringUsage ? usagePartial : usage?.areas ?? []).map(visit)
+    let settled = isMeasuringUsage ? nil : usage
     return ["state": state, "measured": usage?.measured, "volume": (usage?.volume ?? snapshot?.disk).map(volumeFields),
-            "unmeasuredBytes": usage?.unmeasuredBytes ?? 0, "areas": areas, "actionsByNodeId": actions]
+            "unmeasuredBytes": usage?.unmeasuredBytes ?? 0, "areas": areas, "actionsByNodeId": actions,
+            "purgeableBytes": settled?.purgeableBytes, "snapshots": settled?.snapshots ?? [],
+            "comparedWith": settled?.comparedWith, "growing": (settled?.growingFolders() ?? []).map(brief),
+            "unusedFolders": (settled?.unusedFolders() ?? []).map(brief)]
   }
 }
 

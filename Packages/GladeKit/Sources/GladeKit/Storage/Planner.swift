@@ -77,7 +77,7 @@ public enum Planner {
       let trashed: Bool
       switch finding.method {
       case .delete, .trash: trashed = finding.method == .trash || config.trashEverything || finding.risk == .personal
-      case .uninstallApp: trashed = true
+      case .uninstallApp, .resetApp: trashed = true
       default: trashed = false
       }
       if !trashed { immediate += finding.bytes }
@@ -152,11 +152,13 @@ public enum Planner {
   /// The hard limit on automatic selection. Neither a clean level nor an assistant
   /// may select a finding for which this returns false; only a person can.
   public static func mayAutoSelect(_ finding: Finding) -> Bool {
-    finding.risk != .personal && !finding.isBlocked && finding.autoLevel != nil
+    finding.risk != .personal && !finding.isBlocked && finding.autoLevel != nil && CopyChoice.refusal(for: finding) == nil
   }
 
   public static func decide(_ finding: Finding, level: CleanLevel, now: Date = Date()) -> (Bool, String) {
     if let blocker = finding.blockers.first { return (false, blocker.detail) }
+    // A set of copies never loses every copy, whoever asks.
+    if let refusal = CopyChoice.refusal(for: finding) { return (false, refusal) }
     if finding.category == .installedApps { return (false, "Apps are only removed when you choose one.") }
     if finding.risk == .personal { return (false, "Yours to decide. Glade never selects personal files.") }
     guard let autoLevel = finding.autoLevel else { return (false, "Can’t be recreated, so it’s left for you to choose.") }

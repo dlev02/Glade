@@ -24,10 +24,13 @@ public enum StorageCategory: String, Codable, Sendable, CaseIterable, Identifiab
   case installedApps
   case appLeftovers
   case appCopies
+  case extensions
   case downloads
   case mediaDownloads
   case largeFiles
   case duplicates
+  case similarPhotos
+  case screenshots
   case games
   case deviceBackups
   case documentVersions
@@ -56,10 +59,13 @@ public enum StorageCategory: String, Codable, Sendable, CaseIterable, Identifiab
     case .installedApps: "Apps"
     case .appLeftovers: "App Leftovers"
     case .appCopies: "App Copies"
+    case .extensions: "Plug-ins & Extensions"
     case .downloads: "Downloads & Installers"
     case .mediaDownloads: "Podcasts & Media Downloads"
     case .largeFiles: "Large & Old Files"
     case .duplicates: "Duplicates"
+    case .similarPhotos: "Similar Photos"
+    case .screenshots: "Old Screenshots"
     case .games: "Games"
     case .deviceBackups: "Device Backups"
     case .documentVersions: "Document Versions & Snapshots"
@@ -179,6 +185,10 @@ public enum RemovalMethod: Codable, Sendable, Hashable {
   /// Moving an app to the Trash with the data it keeps in the home folder. The first
   /// path is the app; the bundle there must still carry this identifier.
   case uninstallApp(bundleID: String)
+  /// Moving an app’s data folders to the Trash and leaving the app where it is, so it
+  /// starts again as new. The paths are the data folders only; the app, named in the
+  /// finding’s `app`, must still carry this identifier and be closed.
+  case resetApp(bundleID: String)
 }
 
 /// One removable thing: a folder, a file, or a small set of paths that belong together.
@@ -222,6 +232,9 @@ public struct Finding: Codable, Sendable, Identifiable, Hashable {
   public var newerVersion: String?
   /// For an installed app: what it is, what goes with it and what stays.
   public var app: AppDetails?
+  /// For duplicates, similar photos and bursts: every copy in the set, so the person
+  /// can choose which one stays. For old screenshots: every screenshot in the group.
+  public var duplicateCopies: [DuplicateCopy]?
 
   public init(
     id: String, ruleID: String, category: StorageCategory, title: String, detail: String,

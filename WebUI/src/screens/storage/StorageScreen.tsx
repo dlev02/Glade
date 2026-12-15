@@ -6,6 +6,13 @@ import { ProgressBar, Segmented, useMenu } from '../../components/UI'
 import { bytes, number, percent } from '../../utils/format'
 import { FindingIcon, Recovery, Uninstaller } from './StorageInspector'
 import { combinedBytes, highlight, selectable, setChecked, useChecked, useHighlights, useStorageActions } from './storageSelection'
+import AppsExtensionsTab from './AppsExtensionsTab'
+import DuplicatesPhotosTab from './DuplicatesPhotosTab'
+import StorageMapTab from './StorageMapTab'
+import { showStorageTab, storageTabs, useStorageTab } from './storageExtras'
+
+/** The last command Cleanup acted on, so coming back to the tab doesn’t act on it again. */
+let handledCommand: unknown
 
 const scopes = ['ready', 'everything', 'review'] as const
 type Scope = typeof scopes[number]
@@ -54,7 +61,7 @@ function grouped(items: FindingDTO[], scope: Scope, query: string) {
   const categories = new Map<string, FindingDTO[]>()
   const needle = query.trim().toLocaleLowerCase()
   for (const item of items) {
-    if (!includes(scope, item)) continue
+    if (item.windowOnly || !includes(scope, item)) continue
     if (needle && ![item.title, item.project, item.locationText, ...item.paths]
       .some(value => value?.toLocaleLowerCase().includes(needle))) continue
     if (!categories.has(item.category)) categories.set(item.category, [])
@@ -150,6 +157,27 @@ function CleanBar() {
 }
 
 export default function StorageScreen() {
+  const { command } = useGlade([])
+  const { tab, part } = useStorageTab()
+  // Show in Storage and Find always mean the Cleanup list. A Find from before Storage
+  // was opened is old news; a Show in Storage that brought you here is not.
+  const arrivedWith = useRef(command)
+  useEffect(() => {
+    if (command === handledCommand) return
+    if (command?.name === 'revealFinding' || (command?.name === 'find' && command !== arrivedWith.current)) showStorageTab('Cleanup')
+  }, [command])
+  return (
+    <div className="stack">
+      <div className="row"><Segmented exact options={storageTabs} value={tab} onChange={next => showStorageTab(next)} /></div>
+      {tab === 'Cleanup' && <Cleanup />}
+      {tab === 'Storage Map' && <StorageMapTab initial={part} />}
+      {tab === 'Duplicates & Photos' && <DuplicatesPhotosTab initial={part} />}
+      {tab === 'Apps & Extensions' && <AppsExtensionsTab initial={part} />}
+    </div>
+  )
+}
+
+function Cleanup() {
   const { state, command, notify } = useGlade(['scan', 'assistant', 'scanState', 'demo', 'config'])
   const { scan, assistant } = state
   const { advice } = assistant
@@ -213,8 +241,13 @@ export default function StorageScreen() {
   }, [state.demo.highlightTitle, scan?.id, scanning])
 
   useEffect(() => {
-    if (command?.name === 'find') search.current?.focus()
+    if (command === handledCommand) return
+    if (command?.name === 'find') {
+      handledCommand = command
+      search.current?.focus()
+    }
     if (command?.name === 'revealFinding' && scan && !scanning) {
+      handledCommand = command
       const payload = command.payload
       if (payload && typeof payload === 'object' && 'id' in payload && typeof payload.id === 'string') {
         reveal(payload.id)
@@ -277,7 +310,7 @@ export default function StorageScreen() {
   }
 
   return (
-    <div className="stack tabular-nums" style={{ minHeight: 'calc(100dvh - var(--chrome-h) - clamp(32px, 5cqw, 72px))' }}>
+    <div className="stack tabular-nums" style={{ minHeight: 'calc(100dvh - var(--chrome-h) - clamp(32px, 5cqw, 72px) - 46px)' }}>
       <div className="between">
         <Segmented options={scopes} value={scope} onChange={setScope} />
         <input ref={search} type="search" className="min-w-0 grow" aria-label="Search storage"

@@ -50,6 +50,8 @@ public enum GladePaths {
   public static var config: URL { support.appendingPathComponent("config.json") }
   public static var lastScan: URL { support.appendingPathComponent("last-scan.json") }
   public static var diskUsage: URL { support.appendingPathComponent("disk-usage.json") }
+  /// Folder sizes from the last few measurements, for showing what grew.
+  public static var diskUsageHistory: URL { support.appendingPathComponent("disk-usage-history.json") }
   public static var activity: URL { support.appendingPathComponent("activity.json") }
   public static var index: URL { support.appendingPathComponent("index.sqlite") }
 

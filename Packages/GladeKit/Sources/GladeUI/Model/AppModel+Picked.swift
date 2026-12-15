@@ -23,27 +23,17 @@ extension AppModel {
       }.value
     }
     switch result {
-    case .failure(let error):
-      return error.reason
-    case .success(let finding):
-      if let blocker = finding.blockers.first { return blocker.detail }
-      var base = scan ?? ScanResult(
-        id: PickedFolder.scanPrefix + UUID().uuidString, started: Date(), finished: Date(), volume: .current(),
-        findings: [], skipped: [], timings: [:], hasFullDiskAccess: hasFullDiskAccess
-      )
-      base.findings.removeAll { $0.id == finding.id }
-      base.findings.append(finding)
-      scan = base
-      if plan == nil { rebuildPlan() }
-      focusClean(on: [finding.id])
-      return nil
+    case .failure(let error): return error.reason
+    case .success(let finding): return focusClean(onWindowOnly: finding)
     }
   }
 
-  /// Drops picked findings that weren’t removed, once the clean sheet closes.
+  /// Drops findings only the window can make (a picked folder, an app reset, a chosen
+  /// plug-in) that weren’t removed, once the clean sheet closes.
   public func discardPicked() {
-    guard var current = scan, current.findings.contains(where: { $0.ruleID == PickedFolder.ruleID }) else { return }
-    current.findings.removeAll { $0.ruleID == PickedFolder.ruleID }
+    let windowOnly = ScanEngine.windowOnlyRules
+    guard var current = scan, current.findings.contains(where: { windowOnly.contains($0.ruleID) }) else { return }
+    current.findings.removeAll { windowOnly.contains($0.ruleID) }
     if current.id.hasPrefix(PickedFolder.scanPrefix), current.findings.isEmpty {
       scan = nil
       rebuildPlan()

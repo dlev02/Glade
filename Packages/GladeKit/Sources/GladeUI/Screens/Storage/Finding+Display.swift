@@ -20,7 +20,7 @@ extension Finding {
   func goesToTrash(_ config: GladeConfig) -> Bool {
     switch method {
     case .delete, .trash: method == .trash || config.trashEverything || risk == .personal
-    case .uninstallApp: true
+    case .uninstallApp, .resetApp: true
     default: false
     }
   }
@@ -36,6 +36,8 @@ extension Finding {
       "Emptied from the Trash for good"
     case .uninstallApp:
       "The app and its data go to the Trash; you can put them back"
+    case .resetApp:
+      "Its data goes to the Trash; the app stays"
     case .delete, .trash:
       goesToTrash(config) ? "Moved to the Trash; you can put it back" : "Removed straight away"
     }

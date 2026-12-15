@@ -161,10 +161,10 @@ enum MCPTools {
     MCPTool(
       name: "glade_scan",
       description: "Scan this Mac for reclaimable storage. Read-only; takes 30–60 seconds. Returns totals by category and the largest findings. Protected areas (credentials, Photos, Mail, Messages, cloud folders, agent memory) are never included.",
-      schema: #"{"type":"object","properties":{"limit":{"type":"integer","description":"How many of the largest findings to return (default 40)."},"category":{"type":"string","description":"Only this category, e.g. xcode, simulators, packageCaches, agentHistory, downloads."}},"additionalProperties":false}"#,
+      schema: #"{"type":"object","properties":{"limit":{"type":"integer","description":"How many of the largest findings to return (default 40)."},"category":{"type":"string","description":"Only this category, e.g. xcode, simulators, packageCaches, agentHistory, downloads, duplicates, similarPhotos, screenshots."},"deep":{"type":"boolean","description":"Also look for identical files, photos that look alike, bursts and old screenshots in the personal folders (Desktop, Documents, Downloads, Pictures and the like). Takes a few minutes. Their findings are sets: removing one by id keeps one copy and moves the others to the Trash."}},"additionalProperties":false}"#,
       readOnly: true
     ) { arguments in
-      let result = await ScanEngine.run()
+      let result = await ScanEngine.run(deep: arguments["deep"]?.bool ?? false)
       ScanEngine.save(result)
       return summarise(result, limit: arguments["limit"]?.int ?? 40, category: arguments["category"]?.string)
     },
@@ -249,7 +249,7 @@ enum MCPTools {
     },
     MCPTool(
       name: "glade_usage",
-      description: "Show what is taking up the whole disk, folder by folder (including everything outside known caches). Uses the last cached measurement by default when available; pass refresh:true to measure fresh (about 20–45 seconds). Protected folders are stepped around and counted in unmeasuredBytes.",
+      description: "Show what is taking up the whole disk, folder by folder (including everything outside known caches). Uses the last cached measurement by default when available; pass refresh:true to measure fresh (about 20–45 seconds). Protected folders are stepped around and counted in unmeasuredBytes. Each folder carries deltaBytes (how much it grew since the measurement dated comparedWith) and lastUsed (when anything inside last changed); purgeableBytes and snapshots are space macOS manages by itself.",
       schema: #"{"type":"object","properties":{"refresh":{"type":"boolean","description":"Measure the disk again instead of returning the cached breakdown."},"depth":{"type":"integer","description":"How many folder levels to return (1–3, default 2)."}},"additionalProperties":false}"#,
       readOnly: true
     ) { arguments in

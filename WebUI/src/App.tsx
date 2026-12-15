@@ -15,6 +15,7 @@ import Battery from './screens/battery/BatteryScreen'
 import Network, { RouterAccessModal, SpeedModal } from './screens/network/NetworkScreen'
 import Storage from './screens/storage/StorageScreen'
 import StorageInspector from './screens/storage/StorageInspector'
+import { cleanClosed, showStorageSpec, useStorageTab } from './screens/storage/storageExtras'
 import AssistantInspector from './screens/assistant/AssistantInspector'
 import History from './screens/history/HistoryScreen'
 import HistoryInspector from './screens/history/HistoryInspector'
@@ -123,8 +124,10 @@ export default function App() {
   const history = useRef<{ rows: SectionId[]; i: number }>({ rows: [], i: -1 })
   const main = useRef<HTMLElement>(null)
   const section = state?.section ?? 'overview'
-  const visible =
-    inspect[section] ?? (innerWidth >= 1100 && ['assistant', 'history', 'storage'].includes(section))
+  // Storage’s inspector is about what Cleanup has ticked, so the other tabs get the room.
+  const roomy = useStorageTab().tab !== 'Cleanup' && section === 'storage'
+  const visible = !roomy &&
+    (inspect[section] ?? (innerWidth >= 1100 && ['assistant', 'history', 'storage'].includes(section)))
   function toggle() {
     show({ ...inspect, [section]: !visible })
   }
@@ -136,9 +139,16 @@ export default function App() {
     setSheet({ modal, payload })
   }
   function close() {
-    const sinceISO = (sheet?.payload as { sinceISO?: string } | undefined)?.sinceISO
-    if (sheet?.modal === 'clean' && sinceISO) {
-      void glade.call('usage.cleanClosed', { sinceISO }).then(() => open('usage'))
+    const focus = sheet?.payload as { sinceISO?: string; returnTo?: 'map' | 'storage' } | undefined
+    if (sheet?.modal === 'clean' && focus?.returnTo) {
+      // A clean started from one of Storage’s tabs goes back to that tab.
+      const settled = focus.returnTo === 'map' && focus.sinceISO
+        ? glade.call('usage.cleanClosed', { sinceISO: focus.sinceISO })
+        : glade.call('storage.cleanClosed')
+      setSheet(undefined)
+      void settled.finally(cleanClosed)
+    } else if (sheet?.modal === 'clean' && focus?.sinceISO) {
+      void glade.call('usage.cleanClosed', { sinceISO: focus.sinceISO }).then(() => open('usage'))
     } else setSheet(undefined)
   }
   function navigate(id: SectionId) {
@@ -168,6 +178,7 @@ export default function App() {
     }
     void glade.call('app.ready').then((s) => {
       if (!pushed) setGladeState(s)
+      if (s.demo.storageTab) showStorageSpec(s.demo.storageTab)
       if (s.demo.openInspector) show({ [s.section]: true })
       if (s.demo.settingsTab) open('settings', { tab: s.demo.settingsTab })
       if (s.demo.openUsage) open('usage')
@@ -307,6 +318,7 @@ export default function App() {
             className="icon"
             title="Toggle Inspector (⌥⌘I)"
             aria-pressed={visible}
+            disabled={roomy}
             onClick={toggle}
           >
             <PanelRight />

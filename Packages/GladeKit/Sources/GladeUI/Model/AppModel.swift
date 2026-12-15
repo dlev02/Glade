@@ -261,6 +261,8 @@ public final class AppModel {
   /// The places measured so far, while a measurement runs.
   public internal(set) var usagePartial: [UsageNode] = []
   @ObservationIgnored var usageCancel: CancelFlag?
+  /// The Photos library, add-ons and app updates, as the window last asked for them.
+  @ObservationIgnored var extras = StorageExtras()
 
   // MARK: Assistant
 

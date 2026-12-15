@@ -9,7 +9,7 @@ struct Scan: AsyncParsableCommand {
 
   @OptionGroup var output: OutputOptions
 
-  @Flag(name: .long, help: "Also run the slow scanners (duplicates).")
+  @Flag(name: .long, help: "Also run the slow scanners: identical files, photos that look alike, bursts and old screenshots. See `photos`.")
   var deep = false
 
   @Option(name: .long, help: "Only show this category (repeatable). See `categories`.")

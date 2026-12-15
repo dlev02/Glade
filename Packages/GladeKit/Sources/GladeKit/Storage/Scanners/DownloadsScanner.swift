@@ -109,6 +109,8 @@ public struct DownloadsScanner: StorageScanner {
         if let installer = installerFinding(item, measure, touched, idle, installable, mounted, context) {
           findings.append(installer)
         } else if idle >= Self.staleDays {
+          // A deep scan lists old screenshots by month, so they aren't listed here too.
+          if context.deep, Self.isScreenshot(item, measure, context) { continue }
           if measure.bytes >= Self.individualBytes {
             findings.append(staleFinding(item, measure, touched, root: root, context))
           } else {
@@ -120,6 +122,16 @@ public struct DownloadsScanner: StorageScanner {
     }
     findings += partials.compactMap { $0 }
     return findings
+  }
+
+  /// A screenshot the photo scan will pick up.
+  private static func isScreenshot(_ item: Item, _ measure: Measure, _ context: ScanContext) -> Bool {
+    guard !item.isDirectory, !context.config.ignoredCategories.contains(.screenshots),
+          SimilarPhotoScanner.extensions.contains((item.name as NSString).pathExtension.lowercased()) else { return false }
+    var info = stat()
+    guard lstat(item.path, &info) == 0, Int64(info.st_size) >= SimilarPhotoScanner.minimumLength,
+          Int64(info.st_size) <= SimilarPhotoScanner.maximumLength else { return false }
+    return PhotoSample.isScreenshotName(item.name) || PhotoSample.hasScreenCaptureMark(item.path)
   }
 
   // MARK: Unfinished browser downloads

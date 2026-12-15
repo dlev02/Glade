@@ -26,7 +26,7 @@ struct Parameters {
   var force: Bool { values["force"] as? Bool ?? false }
 }
 
-private enum RequestError: LocalizedError {
+enum RequestError: LocalizedError {
   case invalid, stale, sample
 
   var errorDescription: String? {
@@ -58,6 +58,7 @@ extension GladeBridge {
       switch method.split(separator: ".").first {
       case "system", "report": return try await system(method, p)
       case "storage", "usage": return try await storage(method, p)
+      case "copies", "photos", "apps", "extensions", "updates": return try await storageExtras(method, p)
       case "perf", "relief", "battery": return try await performance(method, p)
       case "network": return try await network(method, p)
       case "assistant": return try await assistant(method, p)
@@ -141,6 +142,9 @@ extension GladeBridge {
     case "storage.endCleanFocus": model.endCleanFocus()
     case "storage.clean": await model.clean()
     case "storage.dismissCleanResult": model.dismissCleanResult()
+    case "storage.cleanClosed":
+      model.endCleanFocus()
+      model.discardPicked()
     case "storage.openUninstaller":
       guard let finding = try model.scan?.finding(p.id) else { throw RequestError.stale }
       model.openUninstaller(finding)

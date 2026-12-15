@@ -105,6 +105,12 @@ public struct LocalSnapshot: Codable, Sendable, Hashable {
   public var name: String
   public var kind: String
   public var purgeable: Bool?
+
+  public init(name: String, kind: String, purgeable: Bool? = nil) {
+    self.name = name
+    self.kind = kind
+    self.purgeable = purgeable
+  }
 }
 
 /// Reads APFS local snapshots (macOS updates and Time Machine) without requiring root.

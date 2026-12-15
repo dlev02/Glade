@@ -1,10 +1,14 @@
 import AppKit
+import GladeKit
 import ImageIO
 import UniformTypeIdentifiers
 import WebKit
 
 /// Only the bundled frontend can supply executable content. Icons are rasterised
-/// here so a file URL (or a file's contents) never reaches the web process.
+/// here so a file URL never reaches the web process. The one thing made from a file’s
+/// contents is a small copy of a picture the current scan lists in a set of copies
+/// (or of a photo in a set the Photos library scan found), so the person can see
+/// which is which: never any other file, and never the file itself.
 final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
   static let scheme = "glade-app"
   private static let icons: NSCache<NSString, NSData> = {
@@ -13,7 +17,17 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
     return cache
   }()
   private static let webUIRoot: URL? = Bundle.module.url(forResource: "WebUI", withExtension: nil)?.resolvingSymlinksInPath()
+  private static let pictures: NSCache<NSString, NSData> = {
+    let cache = NSCache<NSString, NSData>()
+    cache.totalCostLimit = 32 * 1024 * 1024
+    return cache
+  }()
   private var activeTasks: Set<ObjectIdentifier> = []
+  private weak var model: AppModel?
+
+  init(model: AppModel?) {
+    self.model = model
+  }
 
   func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
     guard let url = task.request.url else {
@@ -55,8 +69,50 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
         if let data { Self.icons.setObject(data as NSData, forKey: cacheKey as NSString, cost: data.count) }
         self.deliver(data.map { ($0, "image/png") }, for: url, to: task)
       }
+    case "thumb":
+      picture(url, for: task)
     default:
       deliver(nil, for: url, to: task)
+    }
+  }
+
+  /// `thumb?path=…&size=240` for a file in one of the scan’s sets, `thumb?asset=…` for
+  /// a photo in one of the Photos library’s. Anything else gets nothing.
+  private func picture(_ url: URL, for task: any WKURLSchemeTask) {
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+    func value(_ name: String) -> String? { query?.first { $0.name == name }?.value }
+    let side = min(PhotoThumbnail.maximumSide, max(32, Int(value("size") ?? "") ?? 240))
+    let path = value("path"), asset = value("asset")
+    guard let model, path.map(model.mayShowPicture) ?? asset.map(model.mayShowPhoto) ?? false else {
+      deliver(nil, for: url, to: task)
+      return
+    }
+    let cacheKey = "\(model.scanRevision)|\(url.absoluteString)" as NSString
+    if let cached = Self.pictures.object(forKey: cacheKey) {
+      deliver((cached as Data, "image/png"), for: url, to: task)
+      return
+    }
+    if model.isDemo {
+      let data = path.map { model.samplePicture(path: $0, side: side) } ?? asset.flatMap { model.samplePicture(asset: $0, side: side) }
+      deliver(data.map { ($0, "image/png") }, for: url, to: task)
+      return
+    }
+    let config = model.config
+    let taskID = ObjectIdentifier(task)
+    activeTasks.insert(taskID)
+    Task { [weak self] in
+      let data: Data? = if let path {
+        await Task.detached(priority: .userInitiated) {
+          PhotoThumbnail.png(path: path, side: side, protection: Protection(config: config))
+        }.value
+      } else if let asset {
+        await PhotoLibraryScanner.thumbnail(id: asset, side: side)
+      } else {
+        nil
+      }
+      guard let self, self.activeTasks.remove(taskID) != nil else { return }
+      if let data { Self.pictures.setObject(data as NSData, forKey: cacheKey, cost: data.count) }
+      self.deliver(data.map { ($0, "image/png") }, for: url, to: task)
     }
   }
 
@@ -65,7 +121,11 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   private func deliver(_ resource: (Data, String)?, for url: URL, to task: any WKURLSchemeTask) {
-    let cacheControl = url.host == "icon" ? "public, max-age=3600" : "no-cache"
+    let cacheControl = switch url.host {
+    case "icon": "public, max-age=3600"
+    case "thumb": "private, max-age=600"
+    default: "no-cache"
+    }
     let headers = [
       "Content-Type": resource?.1 ?? "text/plain", "Cache-Control": cacheControl,
       "X-Content-Type-Options": "nosniff",

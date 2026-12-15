@@ -6,13 +6,16 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  exact = false,
 }: {
   options: readonly T[]
   value: T
   onChange: (v: T) => void
+  /** Show the options as written, without capitalising each word. */
+  exact?: boolean
 }) {
   return (
-    <div className="segmented">
+    <div className={exact ? 'segmented exact' : 'segmented'}>
       {options.map((v) => (
         <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>
           {v}

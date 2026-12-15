@@ -1,7 +1,7 @@
 # Glade
 
 A macOS 26+ app that shows what is using the Mac's storage, memory, processors, graphics, battery and network, and clears it safely. It lives in a window and the menu bar; its executable is also the `glade` command line and an MCP server (`glade mcp`).
-Swift 6, SwiftUI; Sparkle 2 and Swift Argument Parser are the only dependencies. GPL-3.0. Not sandboxed (it needs Full Disk Access and runs other tools), hardened runtime, two entitlements (Location, for the Wi-Fi network's name, and Apple Events, so it can ask Finder to move an app that needs the person's password; `App/Glade.entitlements`).
+Swift 6, SwiftUI; Sparkle 2 and Swift Argument Parser are the only dependencies. GPL-3.0. Not sandboxed (it needs Full Disk Access and runs other tools), hardened runtime, three entitlements (Location, for the Wi-Fi network's name; Apple Events, so it can ask Finder to move an app that needs the person's password; and Photos, asked for only when the person presses Scan Photos Library; `App/Glade.entitlements`).
 Glade's own network use is Sparkle's update check and the network checks the person starts (pings, a speed test, reading the router's status pages); asking an AI goes through the person's own command-line tool ([PRIVACY.md](PRIVACY.md)).
 
 ## Layout
@@ -12,7 +12,7 @@ Glade's own network use is Sparkle's update check and the network checks the per
   - `GladeUI`: the interface. Screens read `AppModel` and call its methods; none talk to the engine directly.
   - `GladeCLI`: every command, and `MCPServer`. Anything a person can do in the window has a command.
   - `glade`: the development executable, the same commands without the app.
-  - `Tests/GladeKitTests/SafetyTests.swift`: the one automated test.
+  - `Tests/GladeKitTests/SafetyTests.swift`: the safety test. `StorageEnhancementsTests.swift` covers copy sets, photo grouping, folder growth and app reset.
 
 ## Build
 
