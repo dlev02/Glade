@@ -30,6 +30,7 @@ let package = Package(
     .target(
       name: "GladeUI",
       dependencies: ["GladeKit"],
+      resources: [.copy("Resources/WebUI")],
       swiftSettings: [.defaultIsolation(MainActor.self)]
     ),
     .executableTarget(name: "glade", dependencies: ["GladeCLI"]),

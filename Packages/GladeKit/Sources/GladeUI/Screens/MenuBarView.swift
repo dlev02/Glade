@@ -6,6 +6,8 @@ import SwiftUI
 /// without opening the window. The popover itself is the only glass; everything in it
 /// sits on plain fills.
 struct MenuBarView: View {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.displayScale) private var scale
   @Environment(AppModel.self) private var model
   @Environment(\.screenOverrides) private var overrides
   @Environment(\.openWindow) private var openWindow
@@ -47,7 +49,7 @@ struct MenuBarView: View {
         .accessibilityIdentifier("popover.battery")
       }
       if let suggestion {
-        SuggestionRow(suggestion, iconSize: 24, onGlass: true) { outcome = $0 }
+        SuggestionRow(suggestion, iconSize: 24, onGlass: false) { outcome = $0 }
           .padding(.horizontal, Metrics.m)
           .suggestionTransition(reduceMotion: reduceMotion)
         // More than one thing to do: the whole plan is a click away.
@@ -78,16 +80,21 @@ struct MenuBarView: View {
           Text(free > 0 ? "Review \(Format.bytes(free))…" : count == 1 ? "Review 1 Item…" : "Review \(count) Items…")
             .frame(maxWidth: .infinity)
         }
-        .filledAction()
+        .buttonStyle(.borderedProminent)
+        .tint(model.tint)
+        .controlSize(.large)
+        .buttonBorderShape(.roundedRectangle(radius: 9))
         .accessibilityIdentifier("popover.review")
         .keyboardShortcut(.defaultAction)
       }
       footer
     }
     .padding(Metrics.l)
-    .frame(width: 320)
+    .frame(width: 344)
+    .monospacedDigit()
+    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x161618)) : Color(nsColor: NSColor(hex: 0xF8F8F7)))
     .fixedSize(horizontal: false, vertical: true)
-    .animation(.smooth(duration: 0.3), value: suggestion?.id)
+    .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: suggestion?.id)
     .onAppear { model.surfaceAppeared(detail: true) }
     .onDisappear { model.surfaceDisappeared(detail: true) }
   }
@@ -125,7 +132,10 @@ struct MenuBarView: View {
       graphics
     }
     .fixedSize(horizontal: false, vertical: true)
-    .background(.fill.quaternary, in: .rect(cornerRadius: Metrics.innerRadius))
+    .background(scheme == .dark ? Color(nsColor: NSColor(hex: 0x1E1E22)) : Color.white, in: .rect(cornerRadius: 11))
+    .overlay {
+      RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.12), lineWidth: 1 / scale)
+    }
   }
 
   private var memory: some View {
@@ -169,8 +179,9 @@ struct MenuBarView: View {
       Button("Open \(Brand.name)") { showWindow() }
         .accessibilityIdentifier("popover.open")
       Spacer()
-      SettingsLink {
-        Text("Settings")
+      Button("Settings") {
+        showWindow()
+        WebWindowHost.sendWhenOpen(.gladeOpenSettings)
       }
       .accessibilityIdentifier("popover.settings")
       Button("Quit \(Brand.name)") { NSApp.terminate(nil) }
