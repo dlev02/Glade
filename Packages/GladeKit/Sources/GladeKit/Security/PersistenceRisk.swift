@@ -117,6 +117,8 @@ public enum PersistenceRisk: String, Codable, Sendable, Comparable, CaseIterable
     }
 
     switch signing {
+    case .unchecked:
+      flag(.review, "macOS couldn’t verify this program’s signature.")
     case .missingBinary:
       flag(.review, "The program it starts is no longer on this Mac. It is probably left over from something you removed.")
     case .invalidSignature:

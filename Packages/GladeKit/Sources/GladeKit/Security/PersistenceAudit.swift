@@ -106,9 +106,10 @@ public struct PersistenceAudit: Codable, Sendable {
   ]
 
   public static func run(
-    options: Options = Options(), config: GladeConfig = ConfigStore.load(), now: Date = Date()
+    options: Options = Options(), config: GladeConfig = ConfigStore.load(), now: Date = Date(),
+    protection: Protection? = nil
   ) async -> PersistenceAudit {
-    let protection = Protection(config: config)
+    let protection = protection ?? Protection(config: config)
     var skipped = 0
     var items: [Item] = []
     for folder in systemFolders {
@@ -155,22 +156,22 @@ public struct PersistenceAudit: Codable, Sendable {
   /// The items one launch folder holds. Names the safety policy protects are passed
   /// over without being opened.
   static func entries(in folder: String, source: Source, protection: Protection) async -> (items: [Item], skipped: Int) {
-    guard protection.canScan(folder), let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return ([], 0) }
+    guard SecurityPath.local(folder, by: protection) != nil, let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return ([], 0) }
     var skipped = 0
     var drafts: [Item] = []
     for name in names.sorted() where !name.hasPrefix(".") {
       let path = folder + "/" + name
-      guard protection.canScan(path) else {
+      guard SecurityPath.local(path, by: protection) != nil else {
         skipped += 1
         continue
       }
       switch source {
       case .launchAgent, .launchDaemon:
         guard name.hasSuffix(".plist") else { continue }
-        guard let data = FileManager.default.contents(atPath: path) else {
+        guard let data = try? SafeRead.data(path, limit: 4 * 1024 * 1024) else {
           drafts.append(Item(
             id: "\(source.rawValue):\(path)", source: source, name: String(name.dropLast(6)), path: path, risk: .review,
-            reasons: ["Only an administrator can read this item, so Glade couldn’t check it."]
+            reasons: ["Glade couldn’t read this startup item."]
           ))
           continue
         }
@@ -196,11 +197,13 @@ public struct PersistenceAudit: Codable, Sendable {
     guard item.reasons.isEmpty else { return item }
     var compiled = true
     if let target = target(of: item) {
-      if !protection.canScan(target) {
-        item.reasons.append("Its program is in an area Glade protects, so Glade didn’t look at it.")
-      } else if FileManager.default.fileExists(atPath: target), !FileManager.default.isReadableFile(atPath: target) {
+      if !SecurityPath.allowed(target, by: protection) {
+        item.reasons.append("Glade skipped a protected or linked program.")
+      } else if !FileManager.default.fileExists(atPath: target) {
+        item.signing = .missingBinary
+      } else if SecurityPath.local(target, by: protection) == nil || !FileManager.default.isReadableFile(atPath: target) {
         item.risk = .review
-        item.reasons.append("Only an administrator can read its program, so Glade couldn’t check who made it.")
+        item.reasons.append("Glade couldn’t read this program locally to check who made it.")
       } else {
         let signing = CodeSigning.check(target)
         item.signing = signing
@@ -247,9 +250,9 @@ public struct PersistenceAudit: Codable, Sendable {
       }
       guard seen.insert(entry.key).inserted else { continue }
       // The file that sets it up is shown only where Glade may look.
-      let shownPath = entry.path.flatMap { protection.canScan($0) ? $0 : nil }
+      let shownPath = entry.path.flatMap { SecurityPath.allowed($0, by: protection) ? $0 : nil }
       let program = entry.executable ?? entry.path.flatMap { $0.hasSuffix(".plist") ? nil : $0 }
-      if let program, !protection.canScan(program), shownPath == nil {
+      if let program, !SecurityPath.allowed(program, by: protection), shownPath == nil {
         skipped += 1
         continue
       }

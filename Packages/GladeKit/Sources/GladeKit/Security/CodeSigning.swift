@@ -15,6 +15,7 @@ public enum CodeSigning: Sendable, Hashable {
   /// Signed with a certificate Apple has since withdrawn.
   case revokedCertificate
   case missingBinary
+  case unchecked
 
   public var kind: String {
     switch self {
@@ -25,6 +26,7 @@ public enum CodeSigning: Sendable, Hashable {
     case .invalidSignature: "invalidSignature"
     case .revokedCertificate: "revokedCertificate"
     case .missingBinary: "missingBinary"
+    case .unchecked: "unchecked"
     }
   }
 
@@ -39,6 +41,7 @@ public enum CodeSigning: Sendable, Hashable {
     case .invalidSignature: "Changed since it was signed"
     case .revokedCertificate: "Certificate withdrawn by Apple"
     case .missingBinary: "Program missing"
+    case .unchecked: "Signature couldn’t be checked"
     }
   }
 
@@ -60,7 +63,11 @@ public enum CodeSigning: Sendable, Hashable {
     guard FileManager.default.fileExists(atPath: path) else { return .missingBinary }
     var created: SecStaticCode?
     let url = URL(fileURLWithPath: path) as CFURL
-    guard SecStaticCodeCreateWithPath(url, [], &created) == errSecSuccess, let code = created else { return .unsigned }
+    let status = SecStaticCodeCreateWithPath(url, [], &created)
+    guard status == errSecSuccess, let code = created else {
+      Log.debug(.security, "Couldn’t open program for signature check (\(status))")
+      return status == errSecCSUnsigned ? .unsigned : .unchecked
+    }
     // Never ask Apple’s servers whether a certificate was revoked: this check stays on the Mac.
     var flags: SecCSFlags = [.noNetworkAccess]
     if !thorough { flags.insert(SecCSFlags(rawValue: kSecCSDoNotValidateResources)) }
@@ -68,7 +75,12 @@ public enum CodeSigning: Sendable, Hashable {
     if validity == errSecCSUnsigned { return .unsigned }
     guard validity == errSecSuccess else {
       Log.debug(.security, "Signature check of \(Redactor.tilde(path)) failed (\(validity))")
-      return revoked.contains(validity) ? .revokedCertificate : .invalidSignature
+      if revoked.contains(validity) { return .revokedCertificate }
+      switch validity {
+      case errSecCSSignatureFailed, errSecCSBadResource, errSecCSInfoPlistFailed, errSecCSResourceDirectoryFailed:
+        return .invalidSignature
+      default: return .unchecked
+      }
     }
     var requirement: SecRequirement?
     if SecRequirementCreateWithString("anchor apple" as CFString, [], &requirement) == errSecSuccess, let requirement,
@@ -77,7 +89,7 @@ public enum CodeSigning: Sendable, Hashable {
     }
     var copied: CFDictionary?
     guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &copied) == errSecSuccess,
-          let info = copied as? [String: Any] else { return .adHoc }
+          let info = copied as? [String: Any] else { return .unchecked }
     let signatureFlags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
     let certificates = info[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []
     if signatureFlags & SecCodeSignatureFlags.adhoc.rawValue != 0 || certificates.isEmpty { return .adHoc }
@@ -119,7 +131,8 @@ extension CodeSigning: Codable {
     case "invalidSignature": self = .invalidSignature
     case "revokedCertificate": self = .revokedCertificate
     case "missingBinary": self = .missingBinary
-    default: self = .unsigned
+    case "unsigned": self = .unsigned
+    default: self = .unchecked
     }
   }
 

@@ -277,6 +277,13 @@ extension DiskFixtureTests.SecurityAuditTests {
     _ = try copyOfProgram(to: "Shared/visible-tool")
     _ = try copyOfProgram(to: "Shared/.keys/id_ed25519")
 
+    let splitName = try write("home/Downloads/line\nbreak")
+    let linked = downloads + "/linked"
+    _ = try write("home/.ssh/secret")
+    try FileManager.default.createSymbolicLink(atPath: linked, withDestinationPath: home + "/.ssh")
+    #expect(SecurityPath.local(linked + "/secret", by: protection) == nil)
+    #expect(SecurityPath.local(splitName, by: protection) == nil)
+
     // Everything the walk visits must be something the policy lets Glade look at.
     var visited: [String] = []
     var passedOver = 0
@@ -286,6 +293,7 @@ extension DiskFixtureTests.SecurityAuditTests {
       }
     }
     #expect(visited.contains(disguised))
+    #expect(!visited.contains(splitName) && !visited.contains(linked))
     #expect(visited.allSatisfy(protection.canScan))
     #expect(!visited.contains { $0.contains(".pem") || $0.contains("photoslibrary") || $0.contains("id_ed25519") || $0.hasSuffix(".env") })
     #expect(passedOver >= 3)
