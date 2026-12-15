@@ -38,10 +38,14 @@ public struct InstalledAppScanner: StorageScanner {
     let candidates = await context.background { Self.candidates(in: folders) }
     guard !candidates.isEmpty, !context.cancel.isCancelled else { return [] }
     let home = context.home
+    let vendorFolders = Set(candidates.flatMap { [$0.listedIn, ($0.path as NSString).deletingLastPathComponent] })
     async let indexTask = InstalledApps.shared(for: context)
     async let listingTask = context.background { AppData.listing(home: home, protection: protection) }
     async let casksTask = context.background { Self.caskApps() }
-    let (index, listing, casks) = await (indexTask, listingTask, casksTask)
+    async let uninstallerListingTask = context.background {
+      VendorUninstaller.Listing(applicationFolders: folders, vendorFolders: vendorFolders)
+    }
+    let (index, listing, casks, uninstallerListing) = await (indexTask, listingTask, casksTask, uninstallerListingTask)
     let knownByPath: [String: InstalledApp] = Dictionary(index.apps.map { (Protection.clean($0.path), $0) }, uniquingKeysWith: { first, _ in first })
     let cancel = context.cancel
     let read: [(Candidate, InstalledApp)] = await forEachConcurrently(candidates, limit: 8) { candidate in
@@ -62,7 +66,7 @@ public struct InstalledAppScanner: StorageScanner {
       let verdict = protection.verdict(forUninstalling: app.path)
       if verdict == .isGlade || verdict == .partOfMacOS { return nil }
       let uninstaller = VendorUninstaller.find(
-        bundle: app.path, name: app.name, bundleID: app.bundleID, listedIn: candidate.listedIn, applicationFolders: folders
+        bundle: app.path, name: app.name, bundleID: app.bundleID, listedIn: candidate.listedIn, listing: uninstallerListing
       )
       // An app reached through a link is listed only to point at its uninstaller.
       if candidate.throughLink, uninstaller?.path == nil { return nil }

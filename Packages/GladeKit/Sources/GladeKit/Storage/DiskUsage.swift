@@ -59,7 +59,7 @@ public struct DiskUsage: Codable, Sendable {
   /// lists, with nested findings counted once. Keyed by path.
   public func clearable(in scan: ScanResult) -> [String: Int64] {
     var totals: [String: Int64] = [:]
-    for finding in scan.findings where finding.within == nil {
+    for finding in scan.findings where finding.within == nil && finding.category.countsAsReclaimable {
       guard let first = finding.paths.first else { continue }
       var path = Protection.clean(first)
       while path.count > 1 {
@@ -105,8 +105,11 @@ public enum DiskUsageMeter {
   ) async -> DiskUsage? {
     let started = Date()
     let protection = Protection(config: config, home: home)
-    let roots = roots(home: Protection.clean(home))
+    let cleanedHome = Protection.clean(home)
+    let roots = roots(home: cleanedHome)
     Log.info(.scan, "Disk usage started: \(roots.count) areas")
+
+    async let sysVols = systemVolumes(home: home)
 
     let concurrency = min(12, max(6, ProcessInfo.processInfo.activeProcessorCount))
     let limiter = Limiter(concurrency)
@@ -114,11 +117,12 @@ public enum DiskUsageMeter {
     var skipped = 0, unreadable = 0
     await withTaskGroup(of: Walked?.self) { group in
       for root in roots {
-        if root.path == Protection.clean(home), root.depth >= 2 {
-          // Fan out the home folder’s immediate children concurrently so a 400+ GB
-          // home directory doesn’t bottleneck the entire disk-usage walk on one core.
+        let fanOutDepth = initialFanOutDepth(for: root, home: cleanedHome)
+        if fanOutDepth > 0 {
+          // Fan out large root directories concurrently so deep trees like the home
+          // folder, /Library and /private don’t bottleneck on a single core.
           group.addTask {
-            await walkHomeConcurrently(root, protection: protection, limiter: limiter, cancel: cancel)
+            await walkConcurrently(root, protection: protection, limiter: limiter, cancel: cancel, remainingFanOut: fanOutDepth)
           }
         } else {
           group.addTask {
@@ -148,7 +152,7 @@ public enum DiskUsageMeter {
       Log.info(.scan, "Disk usage stopped before it finished")
       return nil
     }
-    for node in await systemVolumes(home: home) {
+    for node in await sysVols {
       areas.append(node)
       progress(UsageProgress(finished: roots.count, total: roots.count + 1, area: node))
     }
@@ -265,23 +269,48 @@ public enum DiskUsageMeter {
     }
   }
 
-  /// Walks a directory by fanning out its immediate subdirectories concurrently (and
-  /// recursing one more concurrent fan-out into `~/Library` and `~/Developer`), cutting
-  /// whole-disk measurement time 3–5x on multi-core Apple Silicon SSDs.
-  static func walkHomeConcurrently(
-    _ root: Root, protection: Protection, limiter: Limiter, cancel: CancelFlag, fanOutNested: Bool = true
+  /// Subdirectories that commonly hold huge trees and benefit from an extra level of
+  /// concurrent fan-out.
+  private static let fanOutSubdirectories: Set<String> = [
+    "Library", "Developer", "Application Support", "Containers", "Caches", "var",
+  ]
+
+  /// How many nested levels below `root` should fan out across cores.
+  private static func initialFanOutDepth(for root: Root, home: String) -> Int {
+    guard root.depth >= 2 else { return 0 }
+    if root.path == home { return 2 }
+    if root.path == "/Library" || root.path == dataRoot + "/Library"
+      || root.path == "/private" || root.path == dataRoot + "/private" {
+      return 1
+    }
+    return 0
+  }
+
+  /// Walks a directory by fanning out its immediate subdirectories concurrently and
+  /// deepening fan-out into large trees such as `Library`, `Developer`,
+  /// `Application Support`, `Containers`, `Caches`, `/private` and `/Library`.
+  static func walkConcurrently(
+    _ root: Root, protection: Protection, limiter: Limiter, cancel: CancelFlag, remainingFanOut: Int = 1
   ) async -> Walked? {
     guard protection.canScan(root.path) else { return nil }
     var rootStat = stat()
-    guard lstat(root.path, &rootStat) == 0 else { return nil }
+    guard lstat(root.path, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else { return nil }
+    guard rootStat.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
     let rootDev = rootStat.st_dev
-    let entries = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-    var ownBytes: Int64 = 0
+    var ownBytes: Int64 = Int64(rootStat.st_blocks) * 512
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: root.path) else {
+      return Walked(
+        node: UsageNode(id: root.path, title: root.title, path: root.path, bytes: ownBytes, children: []),
+        skipped: 0, unreadable: 1
+      )
+    }
     var skipped = 0
-    var subRoots: [Root] = []
+    var links = Set<FileIdentity>()
+    var subRoots: [(root: Root, name: String)] = []
+    let prefix = root.path == "/" ? "/" : root.path + "/"
     for name in entries {
       if cancel.isCancelled { return nil }
-      let full = root.path + "/" + name
+      let full = prefix + name
       var info = stat()
       guard lstat(full, &info) == 0 else { continue }
       if info.st_dev != rootDev { continue }
@@ -291,19 +320,24 @@ public enum DiskUsageMeter {
         continue
       }
       if (info.st_mode & S_IFMT) == S_IFDIR {
-        subRoots.append(Root(path: full, title: name, depth: max(0, root.depth - 1)))
+        let title = displayName(path: full, name: name)
+        subRoots.append((Root(path: full, title: title, depth: max(0, root.depth - 1)), name))
       } else {
+        if info.st_nlink > 1, !links.insert(FileIdentity(device: info.st_dev, inode: UInt64(info.st_ino))).inserted {
+          continue
+        }
         ownBytes += Int64(info.st_blocks) * 512
       }
     }
     var childNodes: [UsageNode] = []
     var unreadable = 0
     await withTaskGroup(of: Walked?.self) { group in
-      for sub in subRoots {
-        let shouldNest = fanOutNested && sub.depth >= 2 && (sub.title == "Library" || sub.title == "Developer")
+      for entry in subRoots {
+        let sub = entry.root
+        let shouldNest = remainingFanOut > 0 && sub.depth >= 1 && fanOutSubdirectories.contains(entry.name)
         group.addTask {
           if shouldNest {
-            return await walkHomeConcurrently(sub, protection: protection, limiter: limiter, cancel: cancel, fanOutNested: false)
+            return await walkConcurrently(sub, protection: protection, limiter: limiter, cancel: cancel, remainingFanOut: remainingFanOut - 1)
           }
           await limiter.acquire()
           let walked = await Task.detached(priority: .utility) {
@@ -503,18 +537,22 @@ public enum DiskUsageMeter {
   /// A folder's name as a person knows it: an app's name for its container, and
   /// plain words for the downloads macOS files under its own long names.
   private static func displayName(_ node: Node) -> String {
-    let parent = ((node.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-    if parent == "Containers" || parent == "Application Scripts", let app = AppNames.name(forBundleID: node.name) {
+    displayName(path: node.path, name: node.name)
+  }
+
+  private static func displayName(path: String, name: String) -> String {
+    let parent = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+    if parent == "Containers" || parent == "Application Scripts", let app = AppNames.name(forBundleID: name) {
       return app
     }
     let assetPrefix = "com_apple_MobileAsset_"
-    if node.name.hasPrefix(assetPrefix) {
-      let name = String(node.name.dropFirst(assetPrefix.count))
-      if let known = assetNames[name] { return known }
-      if name.hasSuffix("SimulatorRuntime") { return "\(name.dropLast("SimulatorRuntime".count)) Simulator Systems" }
-      return name.replacingOccurrences(of: "UAF_", with: "").replacingOccurrences(of: "_", with: " ")
+    if name.hasPrefix(assetPrefix) {
+      let rest = String(name.dropFirst(assetPrefix.count))
+      if let known = assetNames[rest] { return known }
+      if rest.hasSuffix("SimulatorRuntime") { return "\(rest.dropLast("SimulatorRuntime".count)) Simulator Systems" }
+      return rest.replacingOccurrences(of: "UAF_", with: "").replacingOccurrences(of: "_", with: " ")
     }
-    return node.name
+    return name
   }
 
   private static let assetNames = [
@@ -531,7 +569,7 @@ public enum DiskUsageMeter {
 
   /// The sealed system, its start-up and recovery volumes, and the swap files, which
   /// share the disk but aren't folders anyone can walk. Sizes come from `diskutil`.
-  static func systemVolumes(home: String) async -> [UsageNode] {
+  public static func systemVolumes(home: String = NSHomeDirectory()) async -> [UsageNode] {
     var info = statfs()
     guard statfs(home, &info) == 0 else { return [] }
     let device = withUnsafePointer(to: &info.f_mntfromname) {

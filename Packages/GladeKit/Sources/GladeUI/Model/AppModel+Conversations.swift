@@ -20,7 +20,7 @@ extension AppModel {
       SavedConversation.Turn(role: message.role.saved, text: message.text, date: message.date, provider: message.provider, model: message.model)
     }
     guard saved != existing else { return }
-    ConversationStore.save(saved)
+    Task { await PersistenceWriter.shared.saveConversation(saved) }
     savedConversations.removeAll { $0.id == saved.id }
     savedConversations.append(saved)
     sortConversations()
@@ -85,9 +85,8 @@ extension AppModel {
   public func deleteConversations(_ ids: [UUID]) {
     guard !ids.isEmpty else { return }
     let idSet = Set(ids)
-    for id in idSet {
-      ConversationStore.delete(id)
-    }
+    let list = Array(idSet)
+    Task { await PersistenceWriter.shared.deleteConversations(list) }
     savedConversations.removeAll { idSet.contains($0.id) }
     if idSet.contains(conversationID) { clearConversation() }
   }
@@ -95,7 +94,8 @@ extension AppModel {
   private func update(_ id: UUID, _ change: (inout SavedConversation) -> Void) {
     guard let index = savedConversations.firstIndex(where: { $0.id == id }) else { return }
     change(&savedConversations[index])
-    ConversationStore.save(savedConversations[index])
+    let updated = savedConversations[index]
+    Task { await PersistenceWriter.shared.saveConversation(updated) }
     sortConversations()
   }
 

@@ -29,4 +29,33 @@ extension SampleData {
       reviewer: reviewed ? "apple" : nil, scanID: scan.id
     )
   }
+
+  /// A storage plan, a question that failed and an older plan, for demo mode and
+  /// snapshot inspection.
+  static func sampleRuns() -> [AssistantRun] {
+    let now = Date().timeIntervalSinceReferenceDate
+    func run(_ id: String, minutesAgo: Double, _ purpose: String, prompt: String, reply: String?, error: String? = nil) -> [String: Any] {
+      var record: [String: Any] = [
+        "id": id, "date": now - minutesAgo * 60, "purpose": purpose, "provider": "claude", "model": "sonnet",
+        "system": "You advise on freeing space on a Mac. You are shown names, sizes and dates only.",
+        "prompt": prompt, "duration": 8.4, "inputTokens": 5_210, "outputTokens": 412, "costUSD": 0.021,
+        "rejected": ["~/Documents/Old Projects: Not one of the findings it was shown."], "proactive": false,
+      ]
+      record["reply"] = reply
+      record["error"] = error
+      return record
+    }
+    let records = [
+      run(
+        "sample", minutesAgo: 4, "storage plan",
+        prompt: "Goal: Free up 30 GB\n\nFindings (name · size · last used · comes back):\n- Build data – Lantern · 18.2 GB · 41 days ago · rebuilds\n- Simulator system · iOS 18.0 · 9.8 GB · never used · downloads again",
+        reply: "{\"summary\": \"I’d add the Lantern build data and the iOS 18 simulator system.\"}"
+      ),
+      run("question", minutesAgo: 62, "question", prompt: "Why is my Mac slow right now?", reply: nil, error: "Claude Code didn’t answer within 180 seconds."),
+      run("older", minutesAgo: 60 * 26, "storage plan", prompt: "Goal: none", reply: "{\"summary\": \"Nothing to add.\"}"),
+    ]
+    return records.compactMap { record in
+      (try? JSONSerialization.data(withJSONObject: record)).flatMap { try? JSONDecoder().decode(AssistantRun.self, from: $0) }
+    }
+  }
 }

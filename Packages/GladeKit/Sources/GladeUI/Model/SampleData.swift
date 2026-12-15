@@ -15,7 +15,7 @@ public struct SampleData: Sendable {
   public var messages: [AppModel.Message]
 
   /// Reads the Mac’s live figures and pairs them with invented storage findings.
-  public static func capture() async -> SampleData {
+  public static func capture(demoOnly: Bool = false) async -> SampleData {
     let sampler = SystemSampler()
     _ = await sampler.snapshot()
     var history: [SystemSnapshot] = []
@@ -35,7 +35,8 @@ public struct SampleData: Sendable {
       reading.date = latest.date.addingTimeInterval(Double(step - 59) * 2)
       series.append(reading)
     }
-    let apps = await sampler.apps()
+    let rawApps = await sampler.apps()
+    let apps = demoOnly ? AppModel.demoApps(rawApps) : rawApps
     let context = ActivityContext.current(apps: apps, power: latest.power)
     let config = GladeConfig()
     return SampleData(

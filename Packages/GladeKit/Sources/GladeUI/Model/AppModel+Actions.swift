@@ -195,9 +195,16 @@ extension AppModel {
     let question = "Glade has just done what you proposed. " + card.outcomeLines.joined(separator: " ")
       + "\nIn two or three sentences, tell the owner what this shows about what they asked: “\(card.request.prefix(400))”."
     let networkBrief = await networkForAssistant(card.request, earlier: conversationSoFar)
+    let netHistory: NetworkHistory? = if networkBrief == nil {
+      nil
+    } else if network.history.since != nil {
+      network.history
+    } else {
+      await Task.detached(priority: .utility) { NetworkHistoryStore.load() }.value
+    }
     let description = MacDescription.build(
       snapshot: snapshot, apps: apps, context: context, suggestions: suggestions, scan: scan, plan: plan,
-      battery: batteryBrief, network: networkBrief, networkHistory: networkBrief == nil ? nil : NetworkHistoryStore.load()
+      battery: batteryBrief, network: networkBrief, networkHistory: netHistory
     )
     do {
       let reply = try await Assistant.ask(question, snapshot: description, earlier: conversationSoFar, config: config, providers: AgentProviders.all)

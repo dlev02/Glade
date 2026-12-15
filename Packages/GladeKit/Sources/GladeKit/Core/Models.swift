@@ -366,14 +366,44 @@ public struct ScanResult: Codable, Sendable, Identifiable {
       }
     })
     // Anything inside a removed finding went with it.
-    let roots = findings.filter { gone.contains($0.id) }.flatMap(\.paths)
+    let rootSet = Set(findings.filter { gone.contains($0.id) }.flatMap(\.paths))
     var copy = self
     copy.findings.removeAll { finding in
-      gone.contains(finding.id)
-        || (!finding.paths.isEmpty && finding.paths.allSatisfy { path in roots.contains { path == $0 || path.hasPrefix($0 + "/") } })
+      if gone.contains(finding.id) { return true }
+      guard !finding.paths.isEmpty else { return false }
+      return finding.paths.allSatisfy { path in
+        if rootSet.contains(path) { return true }
+        var covered = false
+        PathContainment.forEachStrictAncestor(of: path) { ancestor in
+          if rootSet.contains(ancestor) {
+            covered = true
+            return false
+          }
+          return true
+        }
+        return covered
+      }
     }
     copy.volume = .current()
     return copy
+  }
+}
+
+/// Ancestor-path helpers that replace O(N²) prefix scans with O(N × path depth)
+/// dictionary lookups.
+enum PathContainment {
+  /// Calls `body` with each strict directory ancestor of `path` (excluding `"/"` and
+  /// `path` itself), from deepest to shallowest. Return `false` to stop early.
+  static func forEachStrictAncestor(of path: String, _ body: (String) -> Bool) {
+    let utf8 = path.utf8
+    var index = utf8.endIndex
+    while index > utf8.startIndex {
+      index = utf8.index(before: index)
+      if utf8[index] == 0x2F {
+        if index == utf8.startIndex { break }
+        if !body(String(path[..<index])) { break }
+      }
+    }
   }
 }
 

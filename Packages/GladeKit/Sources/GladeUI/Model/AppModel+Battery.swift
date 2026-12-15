@@ -53,14 +53,17 @@ extension AppModel {
     defer { work.busy = false }
     work.lastRead = now
     if work.recorder == nil {
-      work.recorder = BatteryRecorder()
-      battery.history = await work.recorder?.current ?? BatteryHistory()
+      let recorder = await Task.detached(priority: .utility) { BatteryRecorder() }.value
+      work.recorder = recorder
+      battery.history = await recorder.current
       observeWake()
     }
 
     let limit = await ChargeLimitReader.current(now: now)
     _ = await BatteryHealthReader.current(now: now)
-    let reading = BatteryReader.read(limit: limit, now: now)
+    let reading = await Task.detached(priority: .utility) {
+      BatteryReader.read(limit: limit, now: now)
+    }.value
     if let updated = await work.recorder?.record(reading, now: now) { battery.history = updated }
     let status = BatteryStatus.make(reading: reading, limit: limit, history: battery.history, now: now)
     battery.status = status

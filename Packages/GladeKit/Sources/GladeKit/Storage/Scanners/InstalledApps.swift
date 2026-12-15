@@ -31,7 +31,9 @@ public struct InstalledApp: Sendable, Hashable {
 /// An index of the apps on this Mac and of everything else that is evidently in use
 /// (launchd jobs, running processes, command-line tools), built once per scan.
 public struct InstalledApps: Sendable {
-  public var apps: [InstalledApp]
+  public var apps: [InstalledApp] {
+    didSet { folderOwnerLookup = FolderOwner.Lookup(apps: apps) }
+  }
   /// Every identifier in use, lowercased.
   public var identifiers: Set<String>
   /// Vendor prefixes of identifiers in use ("com.tinyspeck"), lowercased.
@@ -42,6 +44,8 @@ public struct InstalledApps: Sendable {
   public var compactNames: Set<String>
   /// Names of command-line tools on the search path and Homebrew formulas and casks.
   public var tools: Set<String>
+  /// Precomputed folder-ownership tables built once when the index is created.
+  var folderOwnerLookup: FolderOwner.Lookup
 
   public init(
     apps: [InstalledApp] = [], extraIdentifiers: Set<String> = [], tools: Set<String> = []
@@ -61,6 +65,7 @@ public struct InstalledApps: Sendable {
     self.teams = teams
     compactNames = names
     self.tools = Set(tools.map { $0.lowercased() })
+    folderOwnerLookup = FolderOwner.Lookup(apps: apps)
   }
 
   /// Apps in the standard install locations, by lowercased bundle identifier.
@@ -76,10 +81,13 @@ public struct InstalledApps: Sendable {
   }
 
   private static let cache = Cache()
+  private static let currentCache = CurrentCache()
 
-  /// The index outside a scan, for the window’s whole-disk view.
+  /// The index outside a scan, for the window’s whole-disk view. Cached in memory
+  /// for 120 seconds per configuration and home folder so reopening the sheet does not
+  /// rebuild the full app index each time.
   public static func current(config: GladeConfig) async -> InstalledApps {
-    await build(ScanContext(config: config))
+    await currentCache.index(config: config, home: NSHomeDirectory())
   }
 
   /// An index of the apps a scan found, for sample data and for describing folders
@@ -107,15 +115,62 @@ public struct InstalledApps: Sendable {
     }
   }
 
+  private actor CurrentCache {
+    struct Key: Equatable, Sendable {
+      var home: String
+      var protectedPaths: [String]
+      var unlockedZones: [String]
+      var projectRoots: [String]
+    }
+
+    private static let ttl: TimeInterval = 120
+
+    private var key: Key?
+    private var expiresAt: Date?
+    private var value: InstalledApps?
+    private var inFlight: Task<InstalledApps, Never>?
+
+    func index(config: GladeConfig, home: String) async -> InstalledApps {
+      let requested = Key(
+        home: Protection.clean(home),
+        protectedPaths: config.protectedPaths,
+        unlockedZones: config.unlockedZones,
+        projectRoots: config.projectRoots
+      )
+      let now = Date()
+      if key == requested {
+        if let value, let expiresAt, now < expiresAt {
+          return value
+        }
+        if let inFlight {
+          return await inFlight.value
+        }
+      }
+      let task = Task { await InstalledApps.build(ScanContext(config: config, home: home)) }
+      key = requested
+      value = nil
+      expiresAt = nil
+      inFlight = task
+      let built = await task.value
+      if key == requested {
+        value = built
+        expiresAt = Date().addingTimeInterval(Self.ttl)
+        inFlight = nil
+      }
+      return built
+    }
+  }
+
   static func build(_ context: ScanContext) async -> InstalledApps {
     let started = Date()
     let home = context.home
-    // Reading names and small plists only, so this runs beside the size measurements
-    // rather than waiting behind them for a slot.
-    let standard = await Task.detached(priority: .utility) { InstalledApps.standardBundles(home: home) }.value
-    let spotlight = await spotlightApps()
-    let labels = await launchdLabels()
-    let tools = await Task.detached(priority: .utility) { InstalledApps.toolNames() }.value
+    // Reading names and small plists only, so all four sources run concurrently
+    // beside the size measurements rather than sequentially.
+    async let standardTask = Task.detached(priority: .utility) { InstalledApps.standardBundles(home: home) }.value
+    async let spotlightTask = spotlightApps()
+    async let labelsTask = launchdLabels()
+    async let toolsTask = Task.detached(priority: .utility) { InstalledApps.toolNames() }.value
+    let (standard, spotlight, labels, tools) = await (standardTask, spotlightTask, labelsTask, toolsTask)
 
     var seen = Set<String>()
     var bundles: [(String, Bool)] = []
@@ -153,13 +208,24 @@ public struct InstalledApps: Sendable {
     return found
   }
 
+  /// Substrings identifying nested helper bundles and transient build/trash copies
+  /// that Spotlight lists but `read(_:)` should skip.
+  private static let ignoredSpotlightSubstrings = [
+    ".app/", "/DerivedData/", "/CoreSimulator/", "/.Trash/", "/node_modules/",
+  ]
+
   private static func spotlightApps() async -> [String] {
     do {
       let result = try await Shell.run(
         "mdfind", ["kMDItemContentType == 'com.apple.application-bundle'"], timeout: 10, quiet: true
       )
       if result.timedOut { Log.warning(.scan, "Spotlight app search timed out; using install folders only") }
-      return result.stdout.split(separator: "\n").map(String.init).filter { $0.hasPrefix("/") }
+      return result.stdout.split(separator: "\n").compactMap { line -> String? in
+        let path = String(line)
+        guard path.hasPrefix("/") else { return nil }
+        if ignoredSpotlightSubstrings.contains(where: { path.contains($0) }) { return nil }
+        return path
+      }
     } catch {
       Log.warning(.scan, "Spotlight app search failed: \(error.localizedDescription)")
       return []

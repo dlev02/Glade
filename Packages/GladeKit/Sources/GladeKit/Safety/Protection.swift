@@ -55,19 +55,15 @@ public struct Protection: Sendable {
   /// Roots under which removal is possible at all.
   public let scopes: [String]
   private let prefixRules: [PrefixRule]
-  private let nameRules: [NameRule]
+  private let exactNames: [String: (order: Int, zone: ProtectedZone)]
+  private let extensionNames: [String: (order: Int, zone: ProtectedZone)]
+  private let globNames: [(order: Int, pattern: String, zone: ProtectedZone)]
   private let userPaths: [String]
 
   private struct PrefixRule: Sendable {
     var components: [String]
     var zone: Int
     var hasGlob: Bool
-  }
-
-  private struct NameRule: Sendable {
-    var pattern: String
-    var zone: Int
-    var isGlob: Bool
   }
 
   public init(config: GladeConfig = GladeConfig(), home rawHome: String = NSHomeDirectory(), extraScopes: [String]? = nil) {
@@ -97,18 +93,38 @@ public struct Protection: Sendable {
     userPaths = custom
 
     var prefixes: [PrefixRule] = []
-    var names: [NameRule] = []
+    var exact: [String: (order: Int, zone: ProtectedZone)] = [:]
+    var extensions: [String: (order: Int, zone: ProtectedZone)] = [:]
+    var globs: [(order: Int, pattern: String, zone: ProtectedZone)] = []
+    var nameOrder = 0
     for (index, zone) in active.enumerated() {
       for pattern in zone.paths {
         let parts = Protection.components(Protection.clean(Protection.expand(pattern, home: home)))
         prefixes.append(PrefixRule(components: parts, zone: index, hasGlob: pattern.contains("*")))
       }
       for name in zone.names {
-        names.append(NameRule(pattern: name, zone: index, isGlob: name.contains("*")))
+        defer { nameOrder += 1 }
+        if !name.contains("*") {
+          let key = name.lowercased()
+          if exact[key] == nil { exact[key] = (nameOrder, zone) }
+        } else if name.hasPrefix("*.") {
+          let suffix = name.dropFirst(2)
+          if !suffix.isEmpty,
+             !suffix.contains(where: { $0 == "*" || $0 == "?" || $0 == "[" || $0 == "]" || $0 == "\\" || $0 == "/" || $0 == "." }) {
+            let key = suffix.lowercased()
+            if extensions[key] == nil { extensions[key] = (nameOrder, zone) }
+          } else {
+            globs.append((nameOrder, name, zone))
+          }
+        } else {
+          globs.append((nameOrder, name, zone))
+        }
       }
     }
     prefixRules = prefixes
-    nameRules = names
+    exactNames = exact
+    extensionNames = extensions
+    globNames = globs
 
     var roots = [home]
     for root in extraScopes ?? Protection.temporaryRoots() {
@@ -127,7 +143,7 @@ public struct Protection: Sendable {
       if Protection.matches(rule.components, prefixOf: parts, glob: rule.hasGlob) { return zones[rule.zone] }
     }
     for part in parts {
-      if let rule = nameRule(for: part) { return zones[rule.zone] }
+      if let zone = nameZone(for: part) { return zone }
     }
     return nil
   }
@@ -135,13 +151,13 @@ public struct Protection: Sendable {
   /// Whether a single file or folder name is protected wherever it appears.
   /// Directory walkers use this to prune without building full paths.
   public func isProtectedName(_ name: String) -> Bool {
-    nameRule(for: name) != nil
+    nameZone(for: name) != nil
   }
 
   /// A name that makes every folder containing it off limits (photo libraries, backups).
   public func isStrictName(_ name: String) -> Bool {
-    guard let rule = nameRule(for: name) else { return false }
-    return zones[rule.zone].strictInside
+    guard let zone = nameZone(for: name) else { return false }
+    return zone.strictInside
   }
 
   /// Scanners may list and measure a path only when this returns true.
@@ -251,6 +267,33 @@ public struct Protection: Sendable {
   /// Normalises a path without touching the disk: collapses `//` and `/./`, drops a
   /// trailing slash, and maps the `/var`, `/tmp` and `/etc` aliases to `/private`.
   public static func clean(_ path: String) -> String {
+    let fast: String? = path.utf8.withContiguousStorageIfAvailable { bytes -> String? in
+      let count = bytes.count
+      guard count > 0, bytes[0] == 0x2F else { return nil }
+      if count == 1 { return "/" }
+      if bytes[count - 1] == 0x2F { return nil }
+      var i = 0
+      while i < count {
+        if bytes[i] == 0x2F {
+          let next = i + 1
+          if next < count {
+            if bytes[next] == 0x2F { return nil }
+            if bytes[next] == 0x2E {
+              if next + 1 == count || bytes[next + 1] == 0x2F { return nil }
+              if bytes[next + 1] == 0x2E, next + 2 == count || bytes[next + 2] == 0x2F { return nil }
+            }
+          }
+        }
+        i += 1
+      }
+      return path
+    } ?? nil
+    if let fast {
+      if fast == "/tmp" || fast == "/var" || fast.hasPrefix("/var/") || fast.hasPrefix("/tmp/") || fast.hasPrefix("/etc/") {
+        return "/private" + fast
+      }
+      return fast
+    }
     var result = (path as NSString).standardizingPath
     for alias in ["/var/", "/tmp/", "/etc/"] where result.hasPrefix(alias) {
       result = "/private" + result
@@ -278,15 +321,28 @@ public struct Protection: Sendable {
     return true
   }
 
-  private func nameRule(for name: String) -> NameRule? {
-    for rule in nameRules {
-      if rule.isGlob {
-        if fnmatch(rule.pattern, name, FNM_CASEFOLD) == 0 { return rule }
-      } else if rule.pattern.caseInsensitiveCompare(name) == .orderedSame {
-        return rule
+  /// Resolves a filename against partitioned exact, extension and glob rules, picking
+  /// the earliest rule order so precedence matches linear `fnmatch`.
+  private func nameZone(for name: String) -> ProtectedZone? {
+    let lower = name.lowercased()
+    var best: (order: Int, zone: ProtectedZone)?
+    if let exact = exactNames[lower] {
+      best = exact
+    }
+    if let dot = lower.lastIndex(of: ".") {
+      let ext = String(lower[lower.index(after: dot)...])
+      if let match = extensionNames[ext], best == nil || match.order < best!.order {
+        best = match
       }
     }
-    return nil
+    for rule in globNames {
+      if let current = best, rule.order >= current.order { break }
+      if fnmatch(rule.pattern, name, FNM_CASEFOLD) == 0 {
+        best = (rule.order, rule.zone)
+        break
+      }
+    }
+    return best?.zone
   }
 
   /// The per-user temporary and cache folders macOS assigns (under /private/var/folders).

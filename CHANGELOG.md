@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0 — 2026-12-15
+
+### A redesigned, faster window
+
+- **New dark and light interface.** Glade's main window has been rebuilt from the ground up with crisp surfaces, 1px borders, tabular numbers, custom menus, live Settings search, and warm charcoal dark and porcelain light themes that follow System appearance automatically.
+- **Collapsible sidebar (`⌥⌘S`).** Collapse the sidebar into a 56px icon rail or keep it expanded with integrated Assistant conversations, quick bulk conversation cleanup (`Delete Chats Below…` / `Delete Other Chats…`), and a hoverable storage breakdown meter.
+- **Instant navigation and lower memory use.** Switching sections, toggling the sidebar or inspector (`⌥⌘I`), and ticking Storage items now respond immediately, with incremental state updates and lazy-loaded modals cutting window memory use dramatically.
+- **Focused sub-tabs.** Battery and Network now group their detail panels cleanly (`Overview | Power | Awake & Sleep` and `Overview | Devices | Data Used | Little Snitch`), and Performance puts app filters and search directly in the Apps & Simulators header.
+
+### Clearer Macintosh HD breakdown
+
+- **Far less mystery space.** Overview's storage bar now breaks out **Installed Apps**, **macOS & System**, and **Home & App Data** alongside reclaimable categories instead of lumping hundreds of gigabytes into "Everything Else".
+
+### Faster scans and monitoring
+
+- **Quicker scans, disk walks and cleaning.** Storage scanners, whole-disk usage walks, protection checks, and clean planning now use bulk directory reads, parallel phases, and cached installed-app lookups, while live network traffic uses lighter process-to-app grouping.
+
+### Fixed
+
+- Suppressed the stray browser Reload item on right-click and aligned sidebar icon buttons cleanly.
+- Kept Free Up Memory's action buttons visible above the fold without repeating size text in row subtitles.
+- Fixed Settings › General preview cards so they reflect your chosen accent colour.
+
 ## 0.6.0 — 2026-12-13
 
 ### One sidebar, Quick Open and an instant interface

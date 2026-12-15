@@ -16,6 +16,42 @@ struct UsageRowActions: Equatable {
   var unscannedApp = false
 }
 
+/// Pre-indexed findings by path so looking up actions across a whole-disk tree is O(1) per node.
+struct UsageFindingLookup {
+  var appsByPath: [String: Finding] = [:]
+  var exactListedByPath: [String: Finding] = [:]
+  var biggestInsideByPath: [String: Finding] = [:]
+
+  init(findings: [Finding]) {
+    for finding in findings {
+      if finding.isApp {
+        if let first = finding.paths.first {
+          let clean = Protection.clean(first)
+          if appsByPath[clean] == nil { appsByPath[clean] = finding }
+        }
+        continue
+      }
+      guard finding.ruleID != PickedFolder.ruleID else { continue }
+      for raw in finding.paths {
+        let clean = Protection.clean(raw)
+        if exactListedByPath[clean] == nil { exactListedByPath[clean] = finding }
+        guard finding.within == nil else { continue }
+        var parent = (clean as NSString).deletingLastPathComponent
+        while !parent.isEmpty {
+          if let existing = biggestInsideByPath[parent] {
+            if finding.bytes > existing.bytes { biggestInsideByPath[parent] = finding }
+          } else {
+            biggestInsideByPath[parent] = finding
+          }
+          let next = (parent as NSString).deletingLastPathComponent
+          if next == parent { break }
+          parent = next
+        }
+      }
+    }
+  }
+}
+
 extension AppModel {
   /// The installed apps, for saying whose a folder is. Sample data uses its own apps.
   func installedAppsIndex() async -> InstalledApps {
@@ -25,11 +61,10 @@ extension AppModel {
   }
 
   /// What a row of the whole-disk sheet can do.
-  func usageActions(for node: UsageNode, apps: InstalledApps?) -> UsageRowActions {
+  func usageActions(for node: UsageNode, apps: InstalledApps?, lookup: UsageFindingLookup) -> UsageRowActions {
     guard let path = node.path.map(Protection.clean) else { return UsageRowActions() }
-    let findings = scan?.findings ?? []
     var actions = UsageRowActions()
-    if let app = findings.first(where: { $0.isApp && $0.paths.first == path }) {
+    if let app = lookup.appsByPath[path] {
       actions.app = app
       return actions
     }
@@ -39,11 +74,7 @@ extension AppModel {
       actions.unscannedApp = true
       return actions
     }
-    actions.listed = findings.first { !$0.isApp && $0.ruleID != PickedFolder.ruleID && $0.paths.contains(path) }
-      ?? findings.filter { finding in
-        !finding.isApp && finding.ruleID != PickedFolder.ruleID && finding.within == nil
-          && finding.paths.contains { $0.hasPrefix(path + "/") }
-      }.max { $0.bytes < $1.bytes }
+    actions.listed = lookup.exactListedByPath[path] ?? lookup.biggestInsideByPath[path]
     actions.removal = PickedFolder.assess(path, protection: protection)
     if let apps { actions.owner = FolderOwner.describe(path, home: protection.home, apps: apps) }
     return actions

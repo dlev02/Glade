@@ -1,0 +1,76 @@
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-canvas: #f7f7f5;
+  --bg-sidebar: #f0f0ed;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f3f3f0;
+  --bg-elevated: #ffffff;
+  --bg-control: #ffffff;
+  --bg-active: rgba(17, 17, 19, 0.068);
+  --bg-hover: rgba(17, 17, 19, 0.04);
+  --border-subtle: rgba(17, 17, 19, 0.09);
+  --border-strong: rgba(17, 17, 19, 0.17);
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --segmented-active: #ffffff;
+  --segmented-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --inspector-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
+  --text-primary: #141416;
+  --text-secondary: #5c5c66;
+  --text-tertiary: #8e8e98;
+  --accent: #0f8a5f;
+  --accent-contrast: white;
+  --good: #13845f;
+  --danger: #cf3a40;
+  --warning: #aa6500;
+  --blue: #3876da;
+  --violet: #8951dc;
+  --teal: #129f94;
+  --installedApps: #f97316;
+  --macos: #8b8d98;
+  --personal: #4b83b0;
+  --other: #c5c6cc;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #111112;
+  --bg-sidebar: #171719;
+  --bg-surface: #1c1c1f;
+  --bg-surface-hover: #252529;
+  --bg-elevated: #202024;
+  --bg-control: #242428;
+  --bg-active: rgba(255, 255, 255, 0.085);
+  --bg-hover: rgba(255, 255, 255, 0.048);
+  --border-subtle: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --segmented-active: #45454a;
+  --segmented-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --inspector-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #767680;
+  --accent: #24b882;
+  --accent-contrast: #061c14;
+  --good: #37ce96;
+  --danger: #ff7378;
+  --warning: #fbb451;
+  --blue: #6ba3ff;
+  --violet: #b39afa;
+  --teal: #2ec4b6;
+  --installedApps: #fb923c;
+  --macos: #6c6e7a;
+  --personal: #5b8cb2;
+  --other: #3f4048;
+}
+:root {
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --developer: #5b8def;
+  --simulators: #2ec4b6;
+  --agents: #a78bfa;
+  --models: #f472b6;
+  --apps: #eab308;
+  --files: #10b981;
+  --system: #64748b;
+  --mono: 'SF Mono', ui-monospace, monospace;
+}

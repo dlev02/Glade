@@ -34,16 +34,18 @@ public struct WorktreeScanner: StorageScanner {
 
   public func scan(_ context: ScanContext) async -> [Finding] {
     guard !context.config.ignoredCategories.contains(.agentWorktrees), Git.executable != nil else { return [] }
-    let tree = await ProjectTree.shared(context)
     let extraRoots = ProjectPlaces.extraAgentParents(context, covered: ProjectPlaces.roots(context))
     let protection = context.protection
     let cancel = context.cancel
-    let extra = extraRoots.isEmpty ? ProjectTree() : await context.background {
+    async let treeTask = ProjectTree.shared(context)
+    async let extraTask: ProjectTree = extraRoots.isEmpty ? ProjectTree() : context.background {
       ProjectTree.walk(extraRoots, protection: protection, cancel: cancel, findCandidates: false)
     }
+    async let busyTask = context.workingDirectories()
+    let (tree, extra) = await (treeTask, extraTask)
     let repositories = await context.background { Self.repositories(tree, extra, protection) }
     guard !repositories.isEmpty, !context.cancel.isCancelled else { return [] }
-    let busy = await context.background { WorkingDirectories.current() }
+    let busy = await busyTask
 
     let batches = await forEachConcurrently(repositories, limit: 6) { repository in
       if context.cancel.isCancelled { return [Finding]() }
@@ -117,16 +119,19 @@ public struct WorktreeScanner: StorageScanner {
 
   static func repositoryFacts(_ repository: String) async -> RepositoryFacts {
     var facts = RepositoryFacts(defaultBranch: nil, upstreams: [:], merged: [])
-    if let heads = await Git.run(
+    async let headsTask = Git.run(
       ["for-each-ref", "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)", "refs/heads"], in: repository
-    ), heads.succeeded {
+    )
+    async let remoteTask = Git.run(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], in: repository)
+    let (heads, remote) = await (headsTask, remoteTask)
+    if let heads, heads.succeeded {
       for line in heads.stdout.split(separator: "\n") {
         let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3 else { continue }
         facts.upstreams[parts[0]] = (parts[1], parts[2])
       }
     }
-    if let remote = await Git.run(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], in: repository), remote.succeeded {
+    if let remote, remote.succeeded {
       let name = remote.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
       if !name.isEmpty { facts.defaultBranch = name }
     }
@@ -154,7 +159,7 @@ public struct WorktreeScanner: StorageScanner {
   static let builtBundles: Set<String> = ["app", "appex", "framework", "xcframework", "bundle", "dSYM"]
 
   /// Measures the worktree and checks for protected names and nested repositories in a
-  /// single file-system walk, avoiding two full passes over large worktrees.
+  /// single `getattrlistbulk` walk, avoiding per-file `lstat` overhead and two full passes.
   static func inspectAndMeasure(
     in worktree: String, _ protection: Protection, _ cancel: CancelFlag
   ) -> (measure: Measure, files: [String], repositories: [String]) {
@@ -165,75 +170,193 @@ public struct WorktreeScanner: StorageScanner {
     var newestModified: Int = 0
     var newestAccessed: Int = 0
     var counter = 0
-    /// Depth of a regenerated/built subtree we still measure for size but skip for
-    /// protected-file checks (dependencies' own `.env` examples aren't the person's).
-    var ignoreProtectedBelowDepth: Int?
 
-    DiskWalk.walk([worktree], unreadable: { _ in result.unreadable += 1 }) { entry in
+    var rootStat = stat()
+    guard lstat(worktree, &rootStat) == 0 else { return (result, files, repositories) }
+    guard (rootStat.st_mode & S_IFMT) == S_IFDIR else {
+      result.bytes = Int64(rootStat.st_blocks) * 512
+      result.files = 1
+      return (result, files, repositories)
+    }
+    let rootDev = rootStat.st_dev
+    result.bytes += Int64(rootStat.st_blocks) * 512
+
+    let bufferSize = 64 * 1024
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
+    defer { buffer.deallocate() }
+
+    var attrs = attrlist()
+    attrs.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+    attrs.commonattr =
+      attrgroup_t(ATTR_CMN_RETURNED_ATTRS) |
+      attrgroup_t(ATTR_CMN_NAME) |
+      attrgroup_t(ATTR_CMN_DEVID) |
+      attrgroup_t(ATTR_CMN_OBJTYPE) |
+      attrgroup_t(ATTR_CMN_MODTIME) |
+      attrgroup_t(ATTR_CMN_ACCTIME) |
+      attrgroup_t(ATTR_CMN_FLAGS) |
+      attrgroup_t(ATTR_CMN_FILEID)
+    attrs.fileattr =
+      attrgroup_t(ATTR_FILE_LINKCOUNT) |
+      attrgroup_t(ATTR_FILE_ALLOCSIZE) |
+      attrgroup_t(ATTR_FILE_DATALENGTH)
+
+    struct Frame {
+      var path: String
+      var depth: Int
+      /// Inside a regenerated/built subtree we still measure size and strict names,
+      /// but skip ordinary protected-file checks (dependencies' own `.env` examples).
+      var ignoreProtected: Bool
+    }
+
+    var stack: [Frame] = [Frame(path: worktree, depth: 0, ignoreProtected: false)]
+
+    while let frame = stack.popLast() {
       counter += 1
-      if counter & 0xFFF == 0, cancel.isCancelled {
+      if counter & 0x3FF == 0, cancel.isCancelled {
         result.cancelled = true
-        return .stop
+        return (result, files, repositories)
       }
-      let depth = entry.depth
-      if let cut = ignoreProtectedBelowDepth, depth <= cut { ignoreProtectedBelowDepth = nil }
-      let info = entry.entry.pointee.fts_statp.pointee
+      let fd = open(frame.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+      if fd < 0 {
+        result.unreadable += 1
+        continue
+      }
+      defer { close(fd) }
+      var dirStat = stat()
+      guard fstat(fd, &dirStat) == 0, dirStat.st_dev == rootDev else { continue }
 
-      if entry.isDirectory {
-        result.bytes += Int64(info.st_blocks) * 512
-        if depth > 0 {
-          let name = entry.name
-          if protection.isStrictName(name) {
-            result.containsStrict = true
-            files.append(entry.path)
-            return .skip
-          }
-          if ignoreProtectedBelowDepth == nil {
-            if name == ".git" {
-              if depth > 1 { repositories.append((entry.path as NSString).deletingLastPathComponent) }
-              ignoreProtectedBelowDepth = depth
-              return .proceed
-            }
-            if regenerated.contains(name) {
-              ignoreProtectedBelowDepth = depth
-              return .proceed
-            }
-            let ext = (name as NSString).pathExtension
-            if !ext.isEmpty, builtBundles.contains(ext) {
-              ignoreProtectedBelowDepth = depth
-              return .proceed
-            }
-            if protection.isProtectedName(name) {
-              files.append(entry.path)
-              ignoreProtectedBelowDepth = depth
-              return .proceed
-            }
-          }
-        }
-        return .proceed
-      }
+      let childDepth = frame.depth + 1
+      let prefix = frame.path == "/" ? "/" : frame.path + "/"
 
-      if info.st_nlink > 1 {
-        guard hardLinks.insert(FileIdentity(device: info.st_dev, inode: UInt64(info.st_ino))).inserted else { return .proceed }
-      }
-      result.bytes += Int64(info.st_blocks) * 512
-      result.files += 1
-      newestModified = max(newestModified, info.st_mtimespec.tv_sec)
-      newestAccessed = max(newestAccessed, info.st_atimespec.tv_sec)
-      if depth > 0 {
-        let name = entry.name
-        if info.st_size > 64_000_000, protection.isStrictName(name) {
-          result.containsStrict = true
+      while true {
+        let count = Int(getattrlistbulk(fd, &attrs, buffer, bufferSize, 0))
+        if count == 0 { break }
+        if count < 0 {
+          result.unreadable += 1
+          break
         }
-        if ignoreProtectedBelowDepth == nil {
-          if name == ".git" {
-            if depth > 1 { repositories.append((entry.path as NSString).deletingLastPathComponent) }
-          } else if protection.isProtectedName(name) {
-            files.append(entry.path)
+        var entryPtr = buffer
+        for _ in 0..<count {
+          counter += 1
+          if counter & 0xFFF == 0, cancel.isCancelled {
+            result.cancelled = true
+            return (result, files, repositories)
+          }
+          let entryLength = Int(entryPtr.loadUnaligned(as: UInt32.self))
+          guard entryLength >= 4 else { break }
+          var cursor = entryPtr + 4
+          let returned = cursor.loadUnaligned(as: attribute_set_t.self)
+          cursor += MemoryLayout<attribute_set_t>.size
+
+          var nameCString: UnsafePointer<CChar>?
+          var dev: dev_t = rootDev
+          var objType: UInt32 = 0
+          var modSec: Int = 0
+          var accSec: Int = 0
+          var flags: UInt32 = 0
+          var fileID: UInt64 = 0
+          var linkCount: UInt32 = 1
+          var allocSize: Int64 = 0
+          var dataLength: Int64 = 0
+
+          if returned.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 {
+            let ref = cursor.loadUnaligned(as: attrreference_t.self)
+            nameCString = UnsafePointer((cursor + Int(ref.attr_dataoffset)).assumingMemoryBound(to: CChar.self))
+            cursor += MemoryLayout<attrreference_t>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_DEVID) != 0 {
+            dev = cursor.loadUnaligned(as: dev_t.self)
+            cursor += MemoryLayout<dev_t>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE) != 0 {
+            objType = cursor.loadUnaligned(as: fsobj_type_t.self)
+            cursor += MemoryLayout<fsobj_type_t>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME) != 0 {
+            modSec = cursor.loadUnaligned(as: timespec.self).tv_sec
+            cursor += MemoryLayout<timespec>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_ACCTIME) != 0 {
+            accSec = cursor.loadUnaligned(as: timespec.self).tv_sec
+            cursor += MemoryLayout<timespec>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_FLAGS) != 0 {
+            flags = cursor.loadUnaligned(as: UInt32.self)
+            cursor += MemoryLayout<UInt32>.size
+          }
+          if returned.commonattr & attrgroup_t(ATTR_CMN_FILEID) != 0 {
+            fileID = cursor.loadUnaligned(as: UInt64.self)
+            cursor += MemoryLayout<UInt64>.size
+          }
+          if returned.fileattr & attrgroup_t(ATTR_FILE_LINKCOUNT) != 0 {
+            linkCount = cursor.loadUnaligned(as: UInt32.self)
+            cursor += MemoryLayout<UInt32>.size
+          }
+          if returned.fileattr & attrgroup_t(ATTR_FILE_ALLOCSIZE) != 0 {
+            allocSize = Int64(cursor.loadUnaligned(as: off_t.self))
+            cursor += MemoryLayout<off_t>.size
+          }
+          if returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH) != 0 {
+            dataLength = Int64(cursor.loadUnaligned(as: off_t.self))
+            cursor += MemoryLayout<off_t>.size
+          }
+
+          entryPtr += entryLength
+          guard dev == rootDev else { continue }
+
+          if objType == UInt32(VDIR.rawValue) {
+            if flags & UInt32(SF_DATALESS) != 0 { continue }
+            guard let nameCString else { continue }
+            let name = String(cString: nameCString)
+            let childPath = prefix + name
+            if protection.isStrictName(name) {
+              result.containsStrict = true
+              files.append(childPath)
+              continue
+            }
+            var childIgnore = frame.ignoreProtected
+            if !childIgnore {
+              if name == ".git" {
+                if childDepth > 1 { repositories.append(frame.path) }
+                childIgnore = true
+              } else if regenerated.contains(name) {
+                childIgnore = true
+              } else {
+                let ext = (name as NSString).pathExtension
+                if !ext.isEmpty, builtBundles.contains(ext) {
+                  childIgnore = true
+                } else if protection.isProtectedName(name) {
+                  files.append(childPath)
+                  childIgnore = true
+                }
+              }
+            }
+            stack.append(Frame(path: childPath, depth: childDepth, ignoreProtected: childIgnore))
+          } else {
+            if linkCount > 1 {
+              guard hardLinks.insert(FileIdentity(device: dev, inode: fileID)).inserted else { continue }
+            }
+            result.bytes += allocSize
+            result.files += 1
+            if modSec > newestModified { newestModified = modSec }
+            if accSec > newestAccessed { newestAccessed = accSec }
+            if (dataLength > 64_000_000 || !frame.ignoreProtected), let nameCString {
+              let name = String(cString: nameCString)
+              if dataLength > 64_000_000, protection.isStrictName(name) {
+                result.containsStrict = true
+              }
+              if !frame.ignoreProtected {
+                if name == ".git" {
+                  if childDepth > 1 { repositories.append(frame.path) }
+                } else if protection.isProtectedName(name) {
+                  files.append(prefix + name)
+                }
+              }
+            }
           }
         }
       }
-      return .proceed
     }
     if newestModified > 0 { result.newestModification = Date(timeIntervalSince1970: TimeInterval(newestModified)) }
     if newestAccessed > 0 { result.newestAccess = Date(timeIntervalSince1970: TimeInterval(newestAccessed)) }
@@ -253,9 +376,15 @@ public struct WorktreeScanner: StorageScanner {
     let protection = context.protection
     let cancel = context.cancel
 
-    // Run git status, last commit timestamp, and the single-pass walk concurrently.
+    // Run git status, last commit timestamp, detached-HEAD ref check and the single-pass walk concurrently.
     async let statusTask = Git.run(["status", "--porcelain", "--untracked-files=normal", "-z"], in: path)
     async let logTask = Git.run(["log", "-1", "--format=%ct"], in: path)
+    async let holdersTask: ShellResult? = entry.detached
+      ? Git.run(
+          ["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname:short)", "refs/heads", "refs/tags", "refs/remotes"],
+          in: path
+        )
+      : nil
     async let walkTask = context.background { inspectAndMeasure(in: path, protection, cancel) }
 
     // 1. Anything uncommitted: modified, staged, or untracked and not ignored.
@@ -273,10 +402,7 @@ public struct WorktreeScanner: StorageScanner {
 
     // 2. A detached HEAD whose commit nothing else holds would become unreachable.
     if entry.detached {
-      let holders = await Git.run(
-        ["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname:short)", "refs/heads", "refs/tags", "refs/remotes"],
-        in: path
-      )
+      let holders = await holdersTask
       let holder = holders.flatMap { $0.succeeded ? $0.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil } ?? ""
       if holders?.succeeded != true {
         blockers.append(Blocker(.uncommittedWork, "Couldn’t check whether its detached commit \(shortHead) is kept elsewhere."))

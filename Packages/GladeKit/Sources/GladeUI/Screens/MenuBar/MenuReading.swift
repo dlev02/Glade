@@ -16,7 +16,8 @@ struct MenuReading: View {
         .font(.caption)
         .foregroundStyle(.secondary)
       Text(figure)
-        .font(.liveFigure(17))
+        .font(.system(size: 18, weight: .semibold).monospacedDigit())
+        .minimumScaleFactor(0.8)
         .foregroundStyle(figure == "—" ? .tertiary : .primary)
         .contentTransition(.numericText())
         .lineLimit(1)
@@ -26,8 +27,8 @@ struct MenuReading: View {
         .lineLimit(1)
         // “Under pressure” is a little wider than a third of the popover.
         .minimumScaleFactor(0.8)
-      Sparkline(values: history, ceiling: 100, color: color)
-        .frame(height: 18)
+      Sparkline(values: Array(history.suffix(48)), ceiling: 100, color: color)
+        .frame(height: 22)
         .padding(.top, Metrics.xs)
     }
     .padding(Metrics.m)

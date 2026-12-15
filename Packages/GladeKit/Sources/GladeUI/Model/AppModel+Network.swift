@@ -11,9 +11,12 @@ final class NetworkWork {
   var watchers = 0
   var trafficWatchers = 0
   var liveTask: Task<Void, Never>?
+  var statusTask: Task<Void, Never>?
   var trafficTask: Task<Void, Never>?
   var lastStatus: Date?
   var location: CLLocationManager?
+  var storesLoaded = false
+  var loadingStores = false
   /// Sample data is showing; live readings leave it alone.
   var frozen = false
 }
@@ -29,9 +32,20 @@ extension AppModel {
     networkWork.watchers += 1
     trafficAppeared()
     guard isLive, !networkWork.frozen, config.network.enabled else { return }
-    network.tests = SpeedTest.history()
-    network.history = NetworkHistoryStore.load()
-    network.littleSnitch = LittleSnitchRules.load()
+    if !networkWork.storesLoaded && !networkWork.loadingStores {
+      networkWork.loadingStores = true
+      Task { [weak self] in
+        let loaded = await Task.detached(priority: .utility) {
+          (SpeedTest.history(), NetworkHistoryStore.load(), LittleSnitchRules.load())
+        }.value
+        guard let self, !self.networkWork.frozen else { return }
+        self.networkWork.loadingStores = false
+        self.networkWork.storesLoaded = true
+        if self.network.tests.isEmpty { self.network.tests = loaded.0 }
+        if self.network.history.since == nil { self.network.history = loaded.1 }
+        if self.network.littleSnitch == nil { self.network.littleSnitch = loaded.2 }
+      }
+    }
     startLive()
   }
 
@@ -41,6 +55,8 @@ extension AppModel {
     if networkWork.watchers == 0 {
       networkWork.liveTask?.cancel()
       networkWork.liveTask = nil
+      networkWork.statusTask?.cancel()
+      networkWork.statusTask = nil
     }
   }
 
@@ -76,17 +92,44 @@ extension AppModel {
     guard networkWork.liveTask == nil else { return }
     networkWork.trafficTask?.cancel()
     networkWork.trafficTask = nil
+    networkWork.statusTask?.cancel()
+    networkWork.statusTask = nil
     networkWork.liveTask = Task { [weak self] in
       guard let self else { return }
-      await self.refreshNetworkStatus(devices: true)
-      // Offline, or the section went while reading: nothing to watch. Clearing the task
-      // lets the next visit start again.
-      guard let path = self.network.status?.path, path.connected, !Task.isCancelled, self.networkWork.watchers > 0 else {
+      let path = await NetworkPath.current()
+      guard !Task.isCancelled, self.networkWork.watchers > 0 else {
         if !Task.isCancelled { self.networkWork.liveTask = nil }
         return
       }
-      let targets = await NetworkTargets.current(path: path, internetHost: self.config.network.internetHost)
+      // Offline: record the offline status and stop watching. Clearing the task
+      // lets the next visit start again.
+      guard path.connected else {
+        await self.refreshNetworkStatus(devices: false, includeTraffic: false)
+        if !Task.isCancelled { self.networkWork.liveTask = nil }
+        return
+      }
+      // Fetch the full status and router device list concurrently so live latency
+      // and per-app traffic begin streaming straight away.
+      self.networkWork.statusTask = Task { [weak self] in
+        guard let self else { return }
+        await self.refreshNetworkStatus(devices: true, includeTraffic: false)
+        if !Task.isCancelled { self.networkWork.statusTask = nil }
+      }
+      let internetHost = self.config.network.internetHost
+      async let resolvedTargets = NetworkTargets.current(path: path, internetHost: internetHost)
+      async let initialWiFi: WiFiLink? = path.medium == .wifi
+        ? Task.detached(priority: .utility) { WiFiLink.current() }.value : nil
+      let targets = await resolvedTargets
+      let firstWiFi = await initialWiFi
+      guard !Task.isCancelled, self.networkWork.watchers > 0 else {
+        if !Task.isCancelled { self.networkWork.liveTask = nil }
+        return
+      }
       self.network.targets = targets
+      if let firstWiFi, self.network.wifi == nil {
+        self.network.wifi = firstWiFi
+        self.noteSignal(firstWiFi.rssi)
+      }
       var ticks = 0
       for await tick in NetworkWatch.live(targets: targets) {
         if Task.isCancelled { break }
@@ -95,18 +138,30 @@ extension AppModel {
         self.network.traffic = tick.apps
         ticks += 1
         if ticks % 2 == 0 {
-          self.network.wifi = path.medium == .wifi ? WiFiLink.current() : nil
-          if let wifi = self.network.wifi { self.noteSignal(wifi.rssi) }
+          if path.medium == .wifi {
+            let wifi = await Task.detached(priority: .utility) { WiFiLink.current() }.value
+            if Task.isCancelled { break }
+            self.network.wifi = wifi
+            if let wifi { self.noteSignal(wifi.rssi) }
+          } else {
+            self.network.wifi = nil
+          }
         }
         if ticks % 3 == 0 { self.updateNetworkVerdicts() }
-        if let last = self.networkWork.lastStatus, Date().timeIntervalSince(last) >= Self.networkStatusSeconds {
-          await self.refreshNetworkStatus(devices: false)
-          // A new network means new targets; start again on it.
-          if self.network.status?.path.router != path.router {
-            self.network.live = []
-            self.networkWork.liveTask = nil
-            if !Task.isCancelled, self.networkWork.watchers > 0 { self.startLive() }
-            return
+        if let last = self.networkWork.lastStatus, Date().timeIntervalSince(last) >= Self.networkStatusSeconds,
+           self.networkWork.statusTask == nil {
+          self.networkWork.statusTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshNetworkStatus(devices: false, includeTraffic: false)
+            guard !Task.isCancelled else { return }
+            self.networkWork.statusTask = nil
+            // A new network means new targets; start again on it.
+            if self.networkWork.watchers > 0, self.network.status?.path.router != path.router {
+              self.network.live = []
+              self.networkWork.liveTask?.cancel()
+              self.networkWork.liveTask = nil
+              self.startLive()
+            }
           }
         }
       }
@@ -119,15 +174,22 @@ extension AppModel {
   }
 
   /// Takes the whole reading without pinging; the live stream does the latency.
-  func refreshNetworkStatus(devices: Bool) async {
+  func refreshNetworkStatus(devices: Bool, includeTraffic: Bool = true) async {
     networkWork.lastStatus = Date()
     network.loadingRouter = devices && network.status?.router?.devices == nil
-    let status = await NetworkStatus.current(config: config, pings: false, devices: devices || network.status?.router?.devices != nil)
+    let status = await NetworkStatus.current(
+      config: config, pings: false, devices: devices || network.status?.router?.devices != nil,
+      includeTraffic: includeTraffic
+    )
+    guard !Task.isCancelled else {
+      network.loadingRouter = false
+      return
+    }
     network.status = status
     network.loadingRouter = false
     network.wifi = status.wifi
     if let wifi = status.wifi { noteSignal(wifi.rssi) }
-    if network.traffic.isEmpty { network.traffic = status.apps }
+    if includeTraffic, network.traffic.isEmpty { network.traffic = status.apps }
     updateNetworkVerdicts()
   }
 
@@ -189,16 +251,21 @@ extension AppModel {
 
   // MARK: Location, for the Wi-Fi network’s name
 
+  private func locationManager() -> CLLocationManager {
+    if let existing = networkWork.location { return existing }
+    let manager = CLLocationManager()
+    networkWork.location = manager
+    return manager
+  }
+
   public var locationStatus: CLAuthorizationStatus {
-    networkWork.location?.authorizationStatus ?? CLLocationManager().authorizationStatus
+    locationManager().authorizationStatus
   }
 
   /// Asks macOS for Location access, which it requires before telling any app the
   /// Wi-Fi network’s name. Glade never asks where the Mac is.
   public func requestLocation() {
-    let manager = networkWork.location ?? CLLocationManager()
-    networkWork.location = manager
-    manager.requestWhenInUseAuthorization()
+    locationManager().requestWhenInUseAuthorization()
     defaults.set(true, forKey: "networkSetupAsked")
     Log.info(.network, "Asked for Location access for the Wi-Fi network’s name")
   }
@@ -230,7 +297,12 @@ extension AppModel {
   /// Has the AI review the imported rules, in the Assistant’s conversation.
   /// - Parameter asked: The person typed the request, so it’s already on screen.
   public func reviewLittleSnitch(goal: String? = nil, asked: Bool = false) async {
-    guard var rules = network.littleSnitch ?? LittleSnitchRules.load() else { return }
+    let loaded: LittleSnitchRules? = if let cached = network.littleSnitch {
+      cached
+    } else {
+      await Task.detached(priority: .utility) { LittleSnitchRules.load() }.value
+    }
+    guard var rules = loaded else { return }
     section = .assistant
     if !asked { messages.append(Message(role: .person, text: "Review my Little Snitch rules")) }
     assistantState = .thinking("Reading \(rules.rules.count) Little Snitch rules…")

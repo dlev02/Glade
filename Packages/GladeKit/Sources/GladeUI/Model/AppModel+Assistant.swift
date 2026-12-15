@@ -6,19 +6,35 @@ import SwiftUI
 extension AppModel {
   // MARK: Notes
 
+  func loadNotes() async {
+    let loaded = await Task.detached(priority: .utility) { AssistantNotes.load() }.value
+    guard !isDemo else { return }
+    if !notesLoaded {
+      cachedNotes = loaded
+      notesLoaded = true
+      notesRevision += 1
+    }
+  }
+
   /// The notes the Assistant gets with every question.
   public var notes: [AssistantNote] {
     // Read so a change redraws whatever lists them.
     _ = notesRevision
-    return AssistantNotes.load()
+    return cachedNotes
   }
 
   /// Keeps a note; returns why not when it can’t be kept.
   @discardableResult
   public func keepNote(_ text: String, source: AssistantNote.Source) -> String? {
     do {
-      try AssistantNotes.add(text, source: source)
+      let validated = try AssistantNotes.validate(text, existing: cachedNotes)
+      let note = AssistantNote(text: validated, source: source)
+      cachedNotes.append(note)
+      notesLoaded = true
       notesRevision += 1
+      let snapshot = cachedNotes
+      Log.info(.agent, "Kept a note for the Assistant (\(source.rawValue)); \(snapshot.count) in all")
+      Task { await PersistenceWriter.shared.saveNotes(snapshot) }
       return nil
     } catch {
       return error.localizedDescription
@@ -26,8 +42,11 @@ extension AppModel {
   }
 
   public func removeNote(_ id: UUID) {
-    AssistantNotes.remove(id)
+    cachedNotes.removeAll { $0.id == id }
+    notesLoaded = true
     notesRevision += 1
+    let snapshot = cachedNotes
+    Task { await PersistenceWriter.shared.saveNotes(snapshot) }
   }
 
   /// Saves or dismisses the note an answer suggested.

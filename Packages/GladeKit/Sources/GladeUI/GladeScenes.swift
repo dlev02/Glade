@@ -17,7 +17,7 @@ extension EnvironmentValues {
   @Entry public var updater = UpdaterHooks()
 }
 
-/// Every scene the app has: the main window, the menu bar item and Settings.
+/// Every scene the app has: the main window and the menu bar item.
 public struct GladeScenes: Scene {
   private let model: AppModel
   private let updater: UpdaterHooks
@@ -29,38 +29,27 @@ public struct GladeScenes: Scene {
 
   public var body: some Scene {
     Window(Brand.name, id: "main") {
-      RootView()
-        .environment(model)
-        .environment(\.updater, updater)
+      WebWindowHost(model: model, updater: updater)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 880, minHeight: 560)
         .onOpenURL { model.open($0) }
     }
-    .defaultSize(width: 1180, height: 760)
+    .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 1220, height: 780)
     // `glade://show/<section>` opens this window, even when it’s closed.
     .handlesExternalEvents(matching: ["\(AppModel.Section.linkScheme)://show"])
     .commands {
-      SidebarCommands()
       GladeCommands(model: model, updater: updater)
-      // Show and Hide Inspector in the View menu.
-      InspectorCommands()
     }
 
     MenuBarExtra {
       MenuBarView()
         .environment(model)
         .accent(model.tint)
-        .preferredColorScheme(model.appearance.colorScheme)
     } label: {
       MenuBarLabel(model: model)
     }
     .menuBarExtraStyle(.window)
-
-    Settings {
-      SettingsView(initialTab: DemoState.value("demoSettingsTab").flatMap(SettingsTab.init(rawValue:)) ?? .general)
-        .environment(model)
-        .environment(\.updater, updater)
-        .accent(model.tint)
-        .preferredColorScheme(model.appearance.colorScheme)
-    }
   }
 }
 
@@ -86,9 +75,17 @@ struct GladeCommands: Commands {
   var model: AppModel
   var updater: UpdaterHooks
   @Environment(\.openWindow) private var openWindow
-  @Environment(\.openSettings) private var openSettings
+
+  private func show(_ command: Notification.Name) {
+    openWindow(id: "main")
+    NSApp.activate()
+    WebWindowHost.sendWhenOpen(command)
+  }
 
   var body: some Commands {
+    CommandGroup(replacing: .appSettings) {
+      Button("Settings…") { show(.gladeOpenSettings) }.keyboardShortcut(",")
+    }
     CommandGroup(after: .appInfo) {
       if let check = updater.checkForUpdates {
         Button("Check for Updates…") { check() }
@@ -134,6 +131,11 @@ struct GladeCommands: Commands {
         .disabled(!model.isScanning)
     }
     CommandGroup(after: .sidebar) {
+      Button("Toggle Sidebar") { show(.gladeToggleSidebar) }
+        .keyboardShortcut("s", modifiers: [.command, .option])
+      Button("Toggle Inspector") { show(.gladeToggleInspector) }
+        .keyboardShortcut("i", modifiers: [.command, .option])
+      Divider()
       Button("Back") {
         NotificationCenter.default.post(name: .gladeNavigateBack, object: nil)
       }
@@ -151,20 +153,16 @@ struct GladeCommands: Commands {
     }
     CommandGroup(replacing: .help) {
       Button("Set Up \(Brand.name)…") { model.showsSetup = true }
-      Button("Report a Problem…") {
-        openSettings()
-        Task {
-          try? await Task.sleep(for: .milliseconds(400))
-          NotificationCenter.default.post(name: .gladeReportProblem, object: nil)
-        }
-      }
+      Button("Report a Problem…") { show(.gladeReportProblem) }
       Link("\(Brand.name) on GitHub", destination: URL(string: Brand.repository)!)
     }
   }
 }
 
 extension Notification.Name {
-  /// Posted by the Help menu; the settings window shows the report sheet.
+  static let gladeOpenSettings = Notification.Name("gladeOpenSettings")
+  static let gladeToggleSidebar = Notification.Name("gladeToggleSidebar")
+  static let gladeToggleInspector = Notification.Name("gladeToggleInspector")
   public static let gladeReportProblem = Notification.Name("gladeReportProblem")
   static let gladeQuickOpen = Notification.Name("gladeQuickOpen")
   static let gladeFind = Notification.Name("gladeFind")
