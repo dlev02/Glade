@@ -35,10 +35,30 @@ extension Cleaner {
     guard [.allowed, .limited].contains(PhotoLibraryScanner.access()) else {
       return .refused("Glade isn’t allowed to change the Photos library.")
     }
-    let unique = Array(Set(ids))
+    // Recheck every member of affected sets, including the intended survivors.
+    // A sync or a change in limited access can invalidate the review.
+    let unique = Set(ids)
+    var expected = unique
+    for group in groups where group.keepsOne && group.items.contains(where: { unique.contains($0.id) }) {
+      expected.formUnion(group.items.map(\.id))
+    }
+    let options = PHFetchOptions()
+    options.includeAllBurstAssets = true
+    let live = PHAsset.fetchAssets(withLocalIdentifiers: Array(expected), options: options)
+    guard live.count == expected.count else {
+      Log.warning(.safety, "Photos selection changed since review")
+      return .refused("The photos available to Glade have changed. Scan the library again.")
+    }
+    var selected: [PHAsset] = []
+    for index in 0..<live.count {
+      let asset = live.object(at: index)
+      if unique.contains(asset.localIdentifier) { selected.append(asset) }
+    }
+    guard selected.count == unique.count else { return .refused("Scan the library again.") }
+    let assets = selected
     do {
       try await PHPhotoLibrary.shared().performChanges {
-        PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: unique, options: nil))
+        PHAssetChangeRequest.deleteAssets(assets as NSArray)
       }
       Log.info(.clean, "Photos moved \(unique.count) photos to Recently Deleted")
       return .removed(unique.count)

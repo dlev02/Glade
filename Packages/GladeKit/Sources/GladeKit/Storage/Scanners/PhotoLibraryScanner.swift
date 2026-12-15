@@ -97,9 +97,11 @@ public enum PhotoLibraryScanner {
     let assets = PHAsset.fetchAssets(with: .image, options: options)
     listing.total = assets.count
     var oldScreenshots: [String: [PhotoLibraryGroup.Item]] = [:]
+    var seenBursts = Set<String>()
     assets.enumerateObjects { asset, _, _ in
       let item = item(asset)
-      if asset.representsBurst, let burst = asset.burstIdentifier {
+      if let burst = asset.burstIdentifier {
+        guard seenBursts.insert(burst).inserted else { return }
         let all = PHFetchOptions()
         all.includeAllBurstAssets = true
         var members: [PhotoLibraryGroup.Item] = []

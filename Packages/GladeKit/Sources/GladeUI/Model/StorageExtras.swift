@@ -8,6 +8,7 @@ struct StorageExtras {
   var photoGroups: [PhotoLibraryGroup]?
   var photosScanned: Date?
   var isScanningPhotos = false
+  var isRemovingPhotos = false
   var photoCancel: CancelFlag?
   /// What the last Photos removal did, in a sentence.
   var photoNote: String?

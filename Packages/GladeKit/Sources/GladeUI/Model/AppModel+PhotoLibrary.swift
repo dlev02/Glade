@@ -14,7 +14,7 @@ extension AppModel {
   /// Asks for permission if the person hasn’t been asked, then looks for sets worth
   /// reviewing. Only ever started by a press of Scan Photos Library.
   public func scanPhotoLibrary() {
-    guard !extras.isScanningPhotos else { return }
+    guard !extras.isScanningPhotos, !extras.isRemovingPhotos else { return }
     extras.photoNote = nil
     if isDemo {
       extras.photoGroups = SampleData.samplePhotoLibrary()
@@ -48,6 +48,11 @@ extension AppModel {
 
   /// Asks Photos to delete the chosen photos and takes them out of the sets shown.
   public func removeFromPhotoLibrary(_ ids: [String]) async -> Cleaner.PhotoRemoval {
+    guard !extras.isRemovingPhotos, !extras.isScanningPhotos else {
+      return .refused("Wait for the current Photos request to finish.")
+    }
+    extras.isRemovingPhotos = true
+    defer { extras.isRemovingPhotos = false }
     let groups = extras.photoGroups ?? []
     let outcome: Cleaner.PhotoRemoval
     if isDemo {
