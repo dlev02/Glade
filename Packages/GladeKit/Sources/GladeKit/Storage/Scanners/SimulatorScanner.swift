@@ -8,11 +8,13 @@ public struct SimulatorScanner: StorageScanner {
 
   public init() {}
 
-  private struct DeviceList: Decodable {
+  private static let iso8601 = Date.ISO8601FormatStyle()
+
+  private struct DeviceList: Decodable, Sendable {
     var devices: [String: [Device]]
   }
 
-  private struct Device: Decodable {
+  private struct Device: Decodable, Sendable {
     var udid: String
     var name: String
     var state: String?
@@ -26,20 +28,11 @@ public struct SimulatorScanner: StorageScanner {
     let root = context.home + "/Library/Developer/CoreSimulator/Devices"
     guard FileManager.default.fileExists(atPath: root), Shell.which("xcrun") != nil else { return [] }
 
-    let list: DeviceList
-    do {
-      let result = try await Shell.run("xcrun", ["simctl", "list", "devices", "-j"], timeout: 30, quiet: true)
-      guard result.succeeded else {
-        Log.warning(.scan, "simctl list failed (exit \(result.status)): \(result.stderr.prefix(200))")
-        return []
-      }
-      list = try JSONDecoder().decode(DeviceList.self, from: Data(result.stdout.utf8))
-    } catch {
-      Log.warning(.scan, "Couldn’t read the simulator list: \(error)")
-      return []
-    }
+    // Run both `simctl` queries concurrently rather than sequentially.
+    async let devicesTask = Self.fetchDevices()
+    async let runtimesTask = Self.fetchRuntimes()
+    guard let list = await devicesTask else { return [] }
 
-    async let runtimeFindingsTask = runtimes(devices: list.devices, context: context)
     var unavailable: [(Device, String)] = []
     var available: [(runtime: String, device: Device, folder: String)] = []
     for (runtime, devices) in list.devices {
@@ -54,14 +47,13 @@ public struct SimulatorScanner: StorageScanner {
       }
     }
 
-    let deviceFindings = await forEachConcurrently(available, limit: 8) { entry -> Finding? in
+    async let deviceFindingsTask = forEachConcurrently(available, limit: 8) { entry -> Finding? in
       guard !context.cancel.isCancelled else { return nil }
       let measure = await context.measure([entry.folder])
       guard !measure.cancelled, measure.bytes >= 200_000_000 else { return nil }
-      let dateParser = ISO8601DateFormatter()
       let device = entry.device
       let booted = device.state == "Booted"
-      let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
+      let lastBoot = device.lastBootedAt.flatMap { try? Self.iso8601.parse($0) }
       let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
       var evidence = ["Holds \(Format.bytes(measure.bytes)) of installed apps and their data."]
       if let lastBoot { evidence.append("Last started \(Format.age(lastBoot, now: context.now)).") }
@@ -75,30 +67,31 @@ public struct SimulatorScanner: StorageScanner {
         method: .simulatorErase(udid: device.udid), evidence: evidence,
         autoLevel: booted ? nil : .balanced, idleDaysRequired: 14
       )
-    }.compactMap { $0 }
+    }
 
-    var findings: [Finding] = await runtimeFindingsTask + deviceFindings
+    let unavailableFolders = unavailable.map(\.1)
+    async let unavailableMeasureTask: Measure? = unavailableFolders.isEmpty ? nil : context.measure(unavailableFolders)
 
-    if !unavailable.isEmpty {
-      let folders = unavailable.map(\.1)
-      let measure = await context.measure(folders)
-      if measure.bytes >= 1_000_000 {
-        let names = unavailable.prefix(4).map { $0.0.name }.joined(separator: ", ")
-        findings.append(Finding(
-          id: Finding.makeID(rule: "sim.unavailable", path: root), ruleID: "sim.unavailable", category: .simulators,
-          title: "Unavailable simulators (\(unavailable.count))",
-          detail: "Simulators whose system version is no longer installed. They can’t be started, so nothing is lost by removing them.",
-          paths: folders, bytes: measure.bytes, fileCount: measure.files, lastUsed: measure.newestModification,
-          recovery: .automatic, risk: .safe, owner: Catalog.simulator, method: .unavailableSimulators,
-          evidence: ["Includes \(names)\(unavailable.count > 4 ? " and \(unavailable.count - 4) more" : "")."],
-          autoLevel: .careful, idleDaysRequired: 0
-        ))
-      }
+    let runtimeList = await runtimesTask
+    let runtimeFindings = runtimes(from: runtimeList, devices: list.devices, context: context)
+    var findings: [Finding] = runtimeFindings + (await deviceFindingsTask).compactMap { $0 }
+
+    if !unavailable.isEmpty, let measure = await unavailableMeasureTask, measure.bytes >= 1_000_000 {
+      let names = unavailable.prefix(4).map { $0.0.name }.joined(separator: ", ")
+      findings.append(Finding(
+        id: Finding.makeID(rule: "sim.unavailable", path: root), ruleID: "sim.unavailable", category: .simulators,
+        title: "Unavailable simulators (\(unavailable.count))",
+        detail: "Simulators whose system version is no longer installed. They can’t be started, so nothing is lost by removing them.",
+        paths: unavailableFolders, bytes: measure.bytes, fileCount: measure.files, lastUsed: measure.newestModification,
+        recovery: .automatic, risk: .safe, owner: Catalog.simulator, method: .unavailableSimulators,
+        evidence: ["Includes \(names)\(unavailable.count > 4 ? " and \(unavailable.count - 4) more" : "")."],
+        autoLevel: .careful, idleDaysRequired: 0
+      ))
     }
     return findings
   }
 
-  private struct Runtime: Decodable {
+  private struct Runtime: Decodable, Sendable {
     var identifier: String
     var runtimeIdentifier: String?
     var version: String?
@@ -109,25 +102,40 @@ public struct SimulatorScanner: StorageScanner {
     var lastUsedAt: String?
   }
 
-  /// Downloaded simulator system versions. One that no simulator uses is dead weight;
-  /// the rest are listed for a person to choose.
-  private func runtimes(devices: [String: [Device]], context: ScanContext) async -> [Finding] {
-    let list: [String: Runtime]
+  private static func fetchDevices() async -> DeviceList? {
+    do {
+      let result = try await Shell.run("xcrun", ["simctl", "list", "devices", "-j"], timeout: 30, quiet: true)
+      guard result.succeeded else {
+        Log.warning(.scan, "simctl list failed (exit \(result.status)): \(result.stderr.prefix(200))")
+        return nil
+      }
+      return try JSONDecoder().decode(DeviceList.self, from: Data(result.stdout.utf8))
+    } catch {
+      Log.warning(.scan, "Couldn’t read the simulator list: \(error)")
+      return nil
+    }
+  }
+
+  private static func fetchRuntimes() async -> [String: Runtime] {
     do {
       let result = try await Shell.run("xcrun", ["simctl", "runtime", "list", "-j"], timeout: 30, quiet: true)
-      guard result.succeeded else { return [] }
-      list = try JSONDecoder().decode([String: Runtime].self, from: Data(result.stdout.utf8))
+      guard result.succeeded else { return [:] }
+      return try JSONDecoder().decode([String: Runtime].self, from: Data(result.stdout.utf8))
     } catch {
       Log.warning(.scan, "Couldn’t read the simulator runtime list: \(error)")
-      return []
+      return [:]
     }
-    let dateParser = ISO8601DateFormatter()
+  }
+
+  /// Downloaded simulator system versions. One that no simulator uses is dead weight;
+  /// the rest are listed for a person to choose.
+  private func runtimes(from list: [String: Runtime], devices: [String: [Device]], context: ScanContext) -> [Finding] {
     var findings: [Finding] = []
     for runtime in list.values {
       guard runtime.state == "Ready", runtime.deletable == true, let bytes = runtime.sizeBytes, bytes > 100_000_000,
             UUID(uuidString: runtime.identifier) != nil, let runtimeID = runtime.runtimeIdentifier else { continue }
       let users = devices[runtimeID]?.filter { $0.isAvailable != false } ?? []
-      let lastUsed = runtime.lastUsedAt.flatMap { dateParser.date(from: $0) }
+      let lastUsed = runtime.lastUsedAt.flatMap { try? Self.iso8601.parse($0) }
       let name = "\(Self.runtimeName(runtimeID)) (\(runtime.build ?? "?"))"
       var evidence: [String] = []
       evidence.append(users.isEmpty ? "No simulator uses this version." : "\(users.count) simulators use this version.")

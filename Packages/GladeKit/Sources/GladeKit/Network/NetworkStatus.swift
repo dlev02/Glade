@@ -40,12 +40,19 @@ public struct NetworkStatus: Codable, Sendable, Equatable {
   ///   - pings: Measure latency (27 pings in about two seconds).
   ///   - devices: Also read the router’s device list, which some routers take ten
   ///     seconds or more to build.
-  public static func current(config: GladeConfig = ConfigStore.load(), pings: Bool = true, devices: Bool = false) async -> NetworkStatus {
+  ///   - includeTraffic: Measure per-app network traffic over two seconds. When `false`,
+  ///     `TrafficReader` is skipped and `apps` is empty.
+  public static func current(
+    config: GladeConfig = ConfigStore.load(),
+    pings: Bool = true,
+    devices: Bool = false,
+    includeTraffic: Bool = true
+  ) async -> NetworkStatus {
     let path = await NetworkPath.current()
     let wifi = path.medium == .wifi ? WiFiLink.current() : nil
     var latency: [Latency] = []
     var router: RouterReport?
-    async let traffic = TrafficReader.now(seconds: 2)
+    async let traffic: [AppTraffic] = includeTraffic ? TrafficReader.now(seconds: 2) : []
     if path.connected {
       async let report: RouterReport? = config.network.readRouter && path.router != nil
         ? RouterReader.read(router: path.router!, includeDevices: devices) : nil

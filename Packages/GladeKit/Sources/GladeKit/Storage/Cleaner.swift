@@ -56,10 +56,44 @@ public enum Cleaner {
     var entries: [ReceiptEntry] = []
     var seen = Set<String>()
     let unique = ids.filter { seen.insert($0).inserted }
+    let byID = Dictionary(scan.findings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let selectedFindings = unique.compactMap { byID[$0] }
+    var ownersByPath: [String: [String]] = [:]
+    for finding in selectedFindings {
+      for path in finding.paths where !path.isEmpty {
+        ownersByPath[path, default: []].append(finding.id)
+      }
+    }
+    var insideBytes: [String: Int64] = [:]
+    for other in selectedFindings where !other.paths.isEmpty {
+      var containers = Set<String>()
+      PathContainment.forEachStrictAncestor(of: other.paths[0]) { ancestor in
+        if let owners = ownersByPath[ancestor] {
+          for owner in owners where owner != other.id { containers.insert(owner) }
+        }
+        return true
+      }
+      if !containers.isEmpty, other.paths.count > 1 {
+        for path in other.paths.dropFirst() {
+          var forPath = Set<String>()
+          PathContainment.forEachStrictAncestor(of: path) { ancestor in
+            if let owners = ownersByPath[ancestor] {
+              for owner in owners where owner != other.id { forPath.insert(owner) }
+            }
+            return true
+          }
+          containers.formIntersection(forPath)
+          if containers.isEmpty { break }
+        }
+      }
+      for container in containers {
+        insideBytes[container, default: 0] += other.bytes
+      }
+    }
     Log.info(.clean, "\(options.dryRun ? "Dry run" : "Clean") started by \(options.initiator.title): \(unique.count) items")
 
     for (index, id) in unique.enumerated() {
-      guard let finding = scan.finding(id) else {
+      guard let finding = byID[id] else {
         Log.warning(.clean, "Skipped \(id): not in the scan")
         entries.append(ReceiptEntry(
           id: id, title: "Unknown item", category: .temporaryFiles, paths: [], bytes: 0,
@@ -80,12 +114,7 @@ public enum Cleaner {
       }
       // A folder that holds other selected findings counts only what they don’t, so a
       // receipt’s total matches the plan’s and nothing is counted twice.
-      let inside = unique.compactMap { scan.finding($0) }.filter { other in
-        other.id != finding.id && !other.paths.isEmpty && other.paths.allSatisfy { path in
-          finding.paths.contains { path.hasPrefix($0 + "/") }
-        }
-      }
-      let own = max(0, finding.bytes - inside.reduce(0) { $0 + $1.bytes })
+      let own = max(0, finding.bytes - (insideBytes[finding.id] ?? 0))
       var entry = ReceiptEntry(
         id: finding.id, title: finding.title, category: finding.category, paths: finding.paths,
         bytes: own, outcome: outcome

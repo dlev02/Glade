@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import Synchronization
 
@@ -98,6 +99,164 @@ public enum AppGrouper {
     "xcodebuild", "swift-frontend", "swift-build", "swift", "sourcekit-lsp", "clang", "clangd", "ld", "cargo", "rustc", "rust-analyzer",
     "go", "gopls", "docker", "qemu-system-aarch64", "gradle", "esbuild", "tsc", "tsserver", "vite", "chrome-headless-shell",
   ]
+
+  /// Lightweight ownership record for one running process, gathered without CPU, GPU,
+  /// audio, window or sleep-assertion sampling.
+  public struct PIDOwner: Sendable, Hashable {
+    /// The bundle identifier, else `path:<bundle path>`, else `process:<name>`.
+    public var id: String
+    public var name: String
+    public var bundleIdentifier: String?
+    public var bundlePath: String?
+    public var isSystem: Bool
+    /// The process’s own display name.
+    public var processName: String
+
+    public init(
+      id: String, name: String, bundleIdentifier: String?, bundlePath: String?,
+      isSystem: Bool, processName: String
+    ) {
+      self.id = id
+      self.name = name
+      self.bundleIdentifier = bundleIdentifier
+      self.bundlePath = bundlePath
+      self.isSystem = isSystem
+      self.processName = processName
+    }
+  }
+
+  /// Minimal process record needed only to attribute PIDs to their owning app.
+  private struct LightProcess: Sendable {
+    var pid: pid_t
+    var parentPID: pid_t
+    var userID: uid_t
+    var name: String
+    var executablePath: String?
+  }
+
+  /// Maps every running process to its owning app or standalone tool without the 500 ms
+  /// CPU sampling sleep, GPU stats, Core Audio, WindowServer or sleep assertions.
+  public static func pidOwners() -> [Int32: PIDOwner] {
+    let pids = ProcessTable.pids()
+    var processes: [LightProcess] = []
+    processes.reserveCapacity(pids.count)
+    var nameBuffer = [CChar](repeating: 0, count: 256)
+    let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.stride)
+    for pid in pids {
+      var short = proc_bsdshortinfo()
+      guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &short, shortSize) == shortSize else { continue }
+      let path = ProcessTable.executablePath(pid)
+      var name = path.map(ProcessTable.displayName) ?? ""
+      if name.isEmpty {
+        let length = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
+        if length > 0 {
+          name = String(decoding: nameBuffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        }
+      }
+      if name.isEmpty { name = CText.string(short.pbsi_comm) }
+      processes.append(LightProcess(
+        pid: pid, parentPID: pid_t(short.pbsi_ppid), userID: short.pbsi_uid, name: name, executablePath: path
+      ))
+    }
+
+    let (launched, _) = LaunchedApps.current()
+    let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+    let launchedByPID = Dictionary(launched.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
+
+    var alias: [String: String] = [:]
+    for app in launched {
+      guard let registered = app.bundlePath, outermost(registered) == registered,
+        let path = byPID[app.pid]?.executablePath ?? app.executablePath,
+        let seen = appBundle(in: path), seen != registered
+      else { continue }
+      alias[seen] = registered
+    }
+
+    enum Key: Hashable {
+      case bundle(String)
+      case name(String)
+    }
+
+    let simulatorKey: Key =
+      launched.first { $0.bundleID == "com.apple.iphonesimulator" }?.bundlePath.map { .bundle($0) } ?? .name(simulatorRowName)
+
+    var direct: [pid_t: Key?] = [:]
+    direct.reserveCapacity(processes.count)
+    func directKey(_ process: LightProcess) -> Key? {
+      if let known = direct[process.pid] { return known }
+      var found: Key?
+      if isSimulator(process.executablePath) {
+        found = simulatorKey
+      } else if let registered = launchedByPID[process.pid]?.bundlePath, registered.hasSuffix(".app") {
+        found = .bundle(outermost(registered))
+      } else if let path = process.executablePath, let bundle = appBundle(in: path) {
+        found = .bundle(alias[bundle] ?? bundle)
+      }
+      direct[process.pid] = .some(found)
+      return found
+    }
+
+    func key(_ process: LightProcess) -> Key {
+      if let key = directKey(process) { return key }
+      if isXPCService(process.executablePath),
+        let responsible = Responsibility.responsiblePID(for: process.pid), let owner = byPID[responsible],
+        let key = directKey(owner)
+      {
+        return key
+      }
+      if !standaloneTools.contains(process.name.lowercased()) {
+        var cursor = process.parentPID
+        var steps = 0
+        while cursor > 1, steps < 16, let parent = byPID[cursor] {
+          let parentName = parent.name.lowercased()
+          if shells.contains(parentName) || standaloneTools.contains(parentName) { break }
+          if let key = directKey(parent) {
+            if parent.userID == process.userID { return key }
+            break
+          }
+          cursor = parent.parentPID
+          steps += 1
+        }
+      }
+      return .name(process.name)
+    }
+
+    var members: [Key: [LightProcess]] = [:]
+    for process in processes { members[key(process), default: []].append(process) }
+
+    let currentUser = ProcessTable.currentUser
+    var owners: [Int32: PIDOwner] = [:]
+    owners.reserveCapacity(processes.count)
+    for (key, group) in members {
+      var bundlePath: String?
+      var main: LaunchedApp?
+      var displayName: String
+      switch key {
+      case .bundle(let path):
+        bundlePath = path
+        let candidates = group.compactMap { launchedByPID[$0.pid] }.filter { $0.bundlePath == path }
+        main = candidates.first { $0.policy == .regular } ?? candidates.first
+        displayName = main?.name ?? BundleInfo.of(path).name
+      case .name(let name):
+        displayName = name
+      }
+      let info = bundlePath.map(BundleInfo.of)
+      let bundleID = main?.bundleID ?? info?.bundleID
+      let id = bundleID ?? bundlePath.map { "path:\($0)" } ?? "process:\(displayName)"
+      let mainPID = main?.pid ?? group.map(\.pid).min()
+      let path = bundlePath ?? mainPID.flatMap { byPID[$0]?.executablePath }
+      let isSystem =
+        SystemApps.isSystem(path: path, bundleID: bundleID, name: displayName)
+        || group.allSatisfy { $0.userID != currentUser }
+      for process in group {
+        owners[process.pid] = PIDOwner(
+          id: id, name: displayName, bundleIdentifier: bundleID, bundlePath: bundlePath,
+          isSystem: isSystem, processName: process.name
+        )
+      }
+    }
+    return owners
+  }
 
   public static func group(
     _ processes: [ProcessSample], activity: ActivityLog = .shared, now: Date = Date()

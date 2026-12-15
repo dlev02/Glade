@@ -26,11 +26,13 @@ public struct ProjectScanner: StorageScanner {
 
   public func scan(_ context: ScanContext) async -> [Finding] {
     let ignoredCategories = context.config.ignoredCategories
-    let tree = await ProjectTree.shared(context)
+    async let treeTask = ProjectTree.shared(context)
+    async let busyTask = context.workingDirectories()
+    let tree = await treeTask
     let wanted = tree.candidates.filter { !ignoredCategories.contains(ProjectRules.all[$0.rule].category) }
     guard !wanted.isEmpty, !context.cancel.isCancelled else { return [] }
-    let projects = await context.background { Self.group(wanted) }
-    let busy = await context.background { WorkingDirectories.current() }
+    async let projectsTask = context.background { Self.group(wanted) }
+    let (projects, busy) = await (projectsTask, busyTask)
     let batches = await forEachConcurrently(projects, limit: 8) { project in
       if context.cancel.isCancelled { return [Finding]() }
       return await Self.examine(project, context, busy: busy)
@@ -100,13 +102,15 @@ public struct ProjectScanner: StorageScanner {
     var ignored = Set<String>()
     var gitAnswered = false
     if project.isGit {
-      if let result = await Git.run(["log", "-1", "--format=%ct"], in: project.root), result.succeeded,
+      let input = project.candidates.map(\.path).joined(separator: "\0") + "\0"
+      async let logTask = Git.run(["log", "-1", "--format=%ct"], in: project.root)
+      async let ignoreTask = Git.run(["check-ignore", "--stdin", "-z"], in: project.root, input: input)
+      let (logResult, ignoreResult) = await (logTask, ignoreTask)
+      if let result = logResult, result.succeeded,
          let seconds = TimeInterval(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) {
         lastCommit = Date(timeIntervalSince1970: seconds)
       }
-      let input = project.candidates.map(\.path).joined(separator: "\0") + "\0"
-      if let result = await Git.run(["check-ignore", "--stdin", "-z"], in: project.root, input: input),
-         !result.timedOut, result.status == 0 || result.status == 1 {
+      if let result = ignoreResult, !result.timedOut, result.status == 0 || result.status == 1 {
         gitAnswered = true
         for path in result.stdout.split(separator: "\0") { ignored.insert(String(path)) }
       } else {
@@ -126,15 +130,29 @@ public struct ProjectScanner: StorageScanner {
     }
     guard !kept.isEmpty else { return [] }
 
-    let activity = lastWorkedOn(project, kept: kept, lastCommit: lastCommit)
+    let keptCopy = kept
+    let commitDate = lastCommit
+    let singles = kept.filter { !ProjectRules.all[$0.rule].grouped }
+    let sortedGroups = Dictionary(grouping: kept.filter { ProjectRules.all[$0.rule].grouped }) { ProjectRules.all[$0.rule].id }
+      .sorted { $0.key < $1.key }
+      .map { $0.value }
+
+    async let activityTask = context.background { lastWorkedOn(project, kept: keptCopy, lastCommit: commitDate) }
+    async let measuredSinglesTask = forEachConcurrently(singles, limit: 6) { candidate in
+      (candidate, await context.measure([candidate.path]))
+    }
+    async let measuredGroupsTask = forEachConcurrently(sortedGroups, limit: 4) { members -> (ProjectRule, [String], Measure)? in
+      guard let first = members.first else { return nil }
+      let rule = ProjectRules.all[first.rule]
+      let paths = members.map(\.path).sorted()
+      return (rule, paths, await context.measure(paths))
+    }
+
+    let (activity, measuredSingles, measuredGroups) = await (activityTask, measuredSinglesTask, measuredGroupsTask)
     let inUse = WorkingDirectories.anyInside(project.root, busy)
 
     var findings: [Finding] = []
-    let singles = kept.filter { !ProjectRules.all[$0.rule].grouped }
-    let measured = await forEachConcurrently(singles, limit: 6) { candidate in
-      (candidate, await context.measure([candidate.path]))
-    }
-    for (candidate, measure) in measured {
+    for (candidate, measure) in measuredSingles {
       let rule = ProjectRules.all[candidate.rule]
       if let finding = make(
         rule, paths: [candidate.path], measure: measure, project: project, context: context,
@@ -144,12 +162,8 @@ public struct ProjectScanner: StorageScanner {
       }
     }
 
-    let groups = Dictionary(grouping: kept.filter { ProjectRules.all[$0.rule].grouped }) { ProjectRules.all[$0.rule].id }
-    for (_, members) in groups.sorted(by: { $0.key < $1.key }) {
-      guard let first = members.first else { continue }
-      let rule = ProjectRules.all[first.rule]
-      let paths = members.map(\.path).sorted()
-      let measure = await context.measure(paths)
+    for entry in measuredGroups {
+      guard let (rule, paths, measure) = entry else { continue }
       let example = paths[0].hasPrefix(project.root + "/") ? String(paths[0].dropFirst(project.root.count + 1)) : paths[0]
       let proof = paths.count == 1
         ? "One cache folder, \(example), named the way only Python and its tools name them."

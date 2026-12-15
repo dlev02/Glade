@@ -9,7 +9,6 @@ public actor NetworkRecorder {
 
   private var history: NetworkHistory
   private let url: URL?
-  private let sampler = SystemSampler()
   private var lastCounters: [String: InterfaceCounters.Totals]?
   private var lastProcessTotals: [Int32: TrafficReader.Bytes]?
   private var lastSample: Date?
@@ -58,9 +57,8 @@ public actor NetworkRecorder {
           moved[pid] = now
         }
       }
-      let processes = await sampler.processes()
-      let names = Dictionary(processes.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
-      history.add(apps: TrafficReader.attribute(moved, apps: AppGrouper.group(processes), names: names), now: now)
+      let owners = await Task.detached(priority: .utility) { AppGrouper.pidOwners() }.value
+      history.add(apps: TrafficReader.attribute(moved, owners: owners), now: now)
       changed = true
     }
     if !totals.isEmpty { lastProcessTotals = totals }

@@ -62,22 +62,46 @@ public struct DownloadsScanner: StorageScanner {
     var spotlight: Spotlight.Record
   }
 
+  private struct PreparedApp: Sendable {
+    var app: InstalledApp
+    var words: [String]
+    var joined: String
+  }
+
   public func scan(_ context: ScanContext) async -> [Finding] {
     let roots = ["Downloads", "Desktop"].map { "\(context.home)/\($0)" }.filter { context.protection.canScan($0) }
-    let items = await context.background { roots.map { ($0, Self.list($0, context)) } }
-    guard items.contains(where: { !$0.1.isEmpty }) else { return [] }
-    let apps = await InstalledApps.shared(for: context)
-    let installable = apps.apps.filter { $0.isStandardLocation && !$0.bundleID.lowercased().hasPrefix("com.apple.") }
-    let mounted = items.contains { $0.1.contains { $0.name.lowercased().hasSuffix(".dmg") } } ? await Self.mountedImages() : []
+    guard !roots.isEmpty else { return [] }
 
-    var findings: [Finding] = []
-    for (root, list) in items {
+    // List roots, fetch Spotlight records, check partials and load the installed-apps index concurrently.
+    async let appsTask = InstalledApps.shared(for: context)
+    async let itemsTask = forEachConcurrently(roots, limit: roots.count) { root in
+      (root, await Self.listConcurrently(root, context))
+    }
+    async let partialsTask = forEachConcurrently(roots, limit: roots.count) { root in
+      await self.partialFinding(root, context)
+    }
+
+    let items = await itemsTask
+    let hasItems = items.contains { !$0.1.isEmpty }
+    guard hasItems else { return (await partialsTask).compactMap { $0 } }
+
+    let hasDMG = items.contains { $0.1.contains { $0.name.lowercased().hasSuffix(".dmg") } }
+    async let mountedTask: Set<String> = hasDMG ? Self.mountedImages() : []
+    async let measuredByRootTask = forEachConcurrently(items, limit: max(1, items.count)) { root, list in
       let measured = await forEachConcurrently(list, limit: 8) { item -> (Item, Measure)? in
         guard !context.cancel.isCancelled else { return nil }
         let measure = await context.measure([item.path])
         guard !measure.cancelled, !measure.containsStrict else { return nil }
         return (item, measure)
       }.compactMap { $0 }
+      return (root, measured)
+    }
+
+    let (apps, mounted, measuredByRoot, partials) = await (appsTask, mountedTask, measuredByRootTask, partialsTask)
+    let installable = Self.prepareApps(apps.apps.filter { $0.isStandardLocation && !$0.bundleID.lowercased().hasPrefix("com.apple.") })
+
+    var findings: [Finding] = []
+    for (root, measured) in measuredByRoot {
       var older: [(Item, Measure)] = []
       for (item, measure) in measured {
         let touched = Self.lastTouched(item, measure)
@@ -94,9 +118,7 @@ public struct DownloadsScanner: StorageScanner {
       }
       if let summary = olderFinding(older, root: root, context) { findings.append(summary) }
     }
-    for root in roots {
-      if let partial = await partialFinding(root, context) { findings.append(partial) }
-    }
+    findings += partials.compactMap { $0 }
     return findings
   }
 
@@ -147,6 +169,50 @@ public struct DownloadsScanner: StorageScanner {
     )
   }
 
+  /// The top-level entries worth looking at, reading Spotlight metadata concurrently.
+  static func listConcurrently(_ root: String, _ context: ScanContext) async -> [Item] {
+    struct RawEntry: Sendable {
+      var path: String
+      var name: String
+      var isDirectory: Bool
+      var modified: Date
+      var accessed: Date
+    }
+    let raw: [RawEntry] = await context.background {
+      var found: [RawEntry] = []
+      for path in DiskWalk.children(of: root).sorted() {
+        let name = (path as NSString).lastPathComponent
+        if name.hasPrefix(".") || context.protection.isProtectedName(name) { continue }
+        if inProgress.contains((name as NSString).pathExtension.lowercased()) { continue }
+        guard context.protection.canScan(path) else { continue }
+        var info = stat()
+        guard lstat(path, &info) == 0 else { continue }
+        let type = info.st_mode & S_IFMT
+        guard type == S_IFREG || type == S_IFDIR else { continue }
+        // A cloud placeholder takes no space here.
+        if info.st_flags & UInt32(SF_DATALESS) != 0 { continue }
+        let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))
+        // Possibly still being written.
+        if context.now.timeIntervalSince(modified) < 3600 { continue }
+        found.append(RawEntry(
+          path: path, name: name, isDirectory: type == S_IFDIR, modified: modified,
+          accessed: Date(timeIntervalSince1970: TimeInterval(info.st_atimespec.tv_sec))
+        ))
+      }
+      return found
+    }
+    let cancel = context.cancel
+    return await forEachConcurrently(raw, limit: 8) { entry in
+      let record = await Task.detached(priority: .utility) {
+        cancel.isCancelled ? Spotlight.Record() : Spotlight.record(entry.path)
+      }.value
+      return Item(
+        path: entry.path, name: entry.name, isDirectory: entry.isDirectory,
+        modified: entry.modified, accessed: entry.accessed, spotlight: record
+      )
+    }
+  }
+
   /// The top-level entries worth looking at.
   static func list(_ root: String, _ context: ScanContext) -> [Item] {
     var items: [Item] = []
@@ -186,12 +252,12 @@ public struct DownloadsScanner: StorageScanner {
   // MARK: Installers
 
   private func installerFinding(
-    _ item: Item, _ measure: Measure, _ touched: Date, _ idle: Int, _ apps: [InstalledApp],
+    _ item: Item, _ measure: Measure, _ touched: Date, _ idle: Int, _ apps: [PreparedApp],
     _ mounted: Set<String>, _ context: ScanContext
   ) -> Finding? {
     let lower = item.name.lowercased()
     let ext = (lower as NSString).pathExtension
-    let match = Self.matchingApp(item.name, apps)
+    let match = Self.matchingApp(item.name, prepared: apps)
     let isArchive = ext == "zip" || ext == "tgz" || lower.hasSuffix(".tar.gz")
     let isInstaller = Self.installerExtensions.contains(ext) || lower.hasSuffix(".app.zip") || (isArchive && match != nil)
     guard isInstaller, measure.bytes >= Self.minimumInstallerBytes else { return nil }
@@ -237,22 +303,32 @@ public struct DownloadsScanner: StorageScanner {
   /// The installed app whose name appears in a file name as whole words, ignoring case
   /// and punctuation: "Slack-4.41.0-macOS.dmg" → Slack, but "Archive.zip" ↛ Arc.
   static func matchingApp(_ fileName: String, _ apps: [InstalledApp]) -> InstalledApp? {
-    let tokens = words(fileName)
-    guard !tokens.isEmpty else { return nil }
+    matchingApp(fileName, prepared: prepareApps(apps))
+  }
+
+  private static func prepareApps(_ apps: [InstalledApp]) -> [PreparedApp] {
     let ignored: Set<String> = ["install", "installer", "setup", "uninstall", "update", "updater", "app", "helper", "launcher"]
-    var best: (app: InstalledApp, length: Int)?
-    for app in apps {
+    return apps.compactMap { app in
       let nameWords = words(app.name)
       let joined = nameWords.joined()
-      guard joined.count >= 3, !ignored.contains(joined) else { continue }
-      var found = tokens.contains(joined)
-      if !found, nameWords.count > 1, tokens.count >= nameWords.count {
-        for start in 0...(tokens.count - nameWords.count) where Array(tokens[start..<start + nameWords.count]) == nameWords {
+      guard joined.count >= 3, !ignored.contains(joined) else { return nil }
+      return PreparedApp(app: app, words: nameWords, joined: joined)
+    }
+  }
+
+  private static func matchingApp(_ fileName: String, prepared apps: [PreparedApp]) -> InstalledApp? {
+    let tokens = words(fileName)
+    guard !tokens.isEmpty else { return nil }
+    var best: (app: InstalledApp, length: Int)?
+    for entry in apps {
+      var found = tokens.contains(entry.joined)
+      if !found, entry.words.count > 1, tokens.count >= entry.words.count {
+        for start in 0...(tokens.count - entry.words.count) where Array(tokens[start..<start + entry.words.count]) == entry.words {
           found = true
           break
         }
       }
-      if found, joined.count > (best?.length ?? 0) { best = (app, joined.count) }
+      if found, entry.joined.count > (best?.length ?? 0) { best = (entry.app, entry.joined.count) }
     }
     return best?.app
   }

@@ -22,6 +22,48 @@ enum VendorUninstaller {
     name.localizedCaseInsensitiveContains("uninstall")
   }
 
+  /// Pre-listed loose, Adobe and vendor uninstaller directories for one scan,
+  /// avoiding repeated directory reads for each installed app.
+  struct Listing: Sendable {
+    var looseFolders: Set<String>
+    var looseUninstallers: [(rest: String, path: String)]
+    var adobeUninstallers: [(path: String, lowerName: String)]
+    var hasCreativeCloud: Bool
+    var hasCreativeCloudUninstaller: Bool
+    var vendorUninstallers: [String: [String]]
+
+    init(applicationFolders: [String], vendorFolders: Set<String> = []) {
+      let loose = applicationFolders + applicationFolders.map { $0 + "/Utilities" }
+      let looseSet = Set(loose)
+      looseFolders = looseSet
+      var looseItems: [(rest: String, path: String)] = []
+      for folder in loose {
+        for item in DiskWalk.children(of: folder) {
+          let base = ((item as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+          guard VendorUninstaller.isUninstallerName(base) else { continue }
+          let rest = base.replacingOccurrences(of: "uninstaller", with: "").replacingOccurrences(of: "uninstall", with: "")
+            .trimmingCharacters(in: .whitespaces)
+          looseItems.append((rest, item))
+        }
+      }
+      looseUninstallers = looseItems
+      adobeUninstallers = DiskWalk.children(of: VendorUninstaller.adobeInstallers).compactMap { path in
+        let lower = (path as NSString).lastPathComponent.lowercased()
+        guard VendorUninstaller.isUninstallerName(lower) else { return nil }
+        return (path, lower)
+      }
+      hasCreativeCloud = FileManager.default.fileExists(atPath: VendorUninstaller.creativeCloud)
+      hasCreativeCloudUninstaller = FileManager.default.fileExists(atPath: VendorUninstaller.creativeCloudUninstaller)
+      var vendorMap: [String: [String]] = [:]
+      for folder in vendorFolders where !looseSet.contains(folder) {
+        vendorMap[folder] = DiskWalk.children(of: folder).filter {
+          VendorUninstaller.isUninstallerName(($0 as NSString).lastPathComponent)
+        }
+      }
+      vendorUninstallers = vendorMap
+    }
+  }
+
   /// The uninstaller for an app, if it has one.
   /// - Parameters:
   ///   - bundle: The app’s real location.
@@ -31,6 +73,16 @@ enum VendorUninstaller {
   static func find(
     bundle: String, name: String, bundleID: String, listedIn: String, applicationFolders: [String]
   ) -> Found? {
+    find(
+      bundle: bundle, name: name, bundleID: bundleID, listedIn: listedIn,
+      listing: Listing(applicationFolders: applicationFolders)
+    )
+  }
+
+  /// The uninstaller for an app using pre-listed loose, Adobe and vendor directories.
+  static func find(
+    bundle: String, name: String, bundleID: String, listedIn: String, listing: Listing
+  ) -> Found? {
     let isAdobe = bundleID.lowercased().hasPrefix("com.adobe.")
     let fileName = ((bundle as NSString).lastPathComponent as NSString).deletingPathExtension
     let names = Set([name, fileName].map { $0.lowercased() })
@@ -39,24 +91,19 @@ enum VendorUninstaller {
     // Photoshop 2025", "DaVinci Resolve/Uninstall Resolve.app". Only in a folder of
     // the vendor’s own, never loose in Applications or Utilities, where it could be
     // anyone’s.
-    let loose = applicationFolders + applicationFolders.map { $0 + "/Utilities" }
     var folders = [listedIn]
     let realParent = (bundle as NSString).deletingLastPathComponent
     if realParent != listedIn { folders.append(realParent) }
-    for folder in folders where !loose.contains(folder) {
-      let items = DiskWalk.children(of: folder).filter { isUninstallerName(($0 as NSString).lastPathComponent) }
+    for folder in folders where !listing.looseFolders.contains(folder) {
+      let items = listing.vendorUninstallers[folder] ?? DiskWalk.children(of: folder).filter {
+        isUninstallerName(($0 as NSString).lastPathComponent)
+      }
       if let best = preferred(items, names: names) { return Found(path: best, vendor: isAdobe ? "Adobe" : nil) }
     }
 
     // Loose in Applications, the name must say whose it is.
-    for folder in loose {
-      for item in DiskWalk.children(of: folder) {
-        let base = ((item as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-        guard isUninstallerName(base) else { continue }
-        let rest = base.replacingOccurrences(of: "uninstaller", with: "").replacingOccurrences(of: "uninstall", with: "")
-          .trimmingCharacters(in: .whitespaces)
-        if names.contains(rest) { return Found(path: item, vendor: nil) }
-      }
+    for item in listing.looseUninstallers where names.contains(item.rest) {
+      return Found(path: item.path, vendor: nil)
     }
 
     // Inside the app itself.
@@ -70,14 +117,14 @@ enum VendorUninstaller {
     // Adobe’s apps always need Adobe’s own tools: its per-app uninstaller, or Creative
     // Cloud, which removes anything it installed.
     guard isAdobe else { return nil }
-    let perApp = DiskWalk.children(of: adobeInstallers).filter {
-      let base = ($0 as NSString).lastPathComponent.lowercased()
-      return isUninstallerName(base) && names.contains { base.hasSuffix($0) }
-    }
+    let perApp = listing.adobeUninstallers.filter { entry in
+      names.contains { entry.lowerName.hasSuffix($0) }
+    }.map(\.path)
     if let best = preferred(perApp, names: names) { return Found(path: best, vendor: "Adobe") }
     let isCreativeCloud = bundleID.lowercased().hasPrefix("com.adobe.acc")
     let fallback = isCreativeCloud ? creativeCloudUninstaller : creativeCloud
-    return Found(path: FileManager.default.fileExists(atPath: fallback) ? fallback : nil, vendor: "Adobe")
+    let exists = isCreativeCloud ? listing.hasCreativeCloudUninstaller : listing.hasCreativeCloud
+    return Found(path: exists ? fallback : nil, vendor: "Adobe")
   }
 
   /// The item whose name mentions the app, else the first by name.

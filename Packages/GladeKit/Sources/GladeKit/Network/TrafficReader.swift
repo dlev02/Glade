@@ -76,13 +76,33 @@ public enum TrafficReader {
     return rows.values.sorted { $0.total > $1.total }
   }
 
+  /// Folds processes into the apps people recognise using lightweight PID ownership,
+  /// busiest first. Processes Glade can’t place keep their own names.
+  public static func attribute(
+    _ perProcess: [Int32: Bytes], owners: [Int32: AppGrouper.PIDOwner], scale: Double = 1
+  ) -> [AppTraffic] {
+    var rows: [String: AppTraffic] = [:]
+    for (pid, bytes) in perProcess where bytes.received + bytes.sent > 0 {
+      if let app = owners[pid] {
+        rows[app.id, default: AppTraffic(id: app.id, name: app.name, bundlePath: app.bundlePath, isSystem: app.isSystem, received: 0, sent: 0)]
+          .received += Double(bytes.received) * scale
+        rows[app.id]?.sent += Double(bytes.sent) * scale
+      } else {
+        let name = bytes.name.isEmpty ? "Process \(pid)" : bytes.name
+        let id = "process:\(name)"
+        rows[id, default: AppTraffic(id: id, name: name, bundlePath: nil, isSystem: true, received: 0, sent: 0)].received += Double(bytes.received) * scale
+        rows[id]?.sent += Double(bytes.sent) * scale
+      }
+    }
+    return rows.values.sorted { $0.total > $1.total }
+  }
+
   /// Traffic by app over the next `seconds`, as bytes a second.
   public static func now(seconds: Int = 1, sampler: SystemSampler = SystemSampler()) async -> [AppTraffic] {
+    _ = sampler
     async let traffic = perProcess(seconds: seconds)
-    async let processes = sampler.processes()
-    let (bytes, listed) = await (traffic, processes)
-    let apps = AppGrouper.group(listed)
-    let names = Dictionary(listed.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
-    return attribute(bytes, apps: apps, names: names, scale: 1 / Double(max(1, seconds)))
+    async let owners = Task.detached(priority: .utility) { AppGrouper.pidOwners() }.value
+    let (bytes, ownerMap) = await (traffic, owners)
+    return attribute(bytes, owners: ownerMap, scale: 1 / Double(max(1, seconds)))
   }
 }

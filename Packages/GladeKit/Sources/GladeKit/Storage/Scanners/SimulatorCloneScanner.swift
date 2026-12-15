@@ -44,11 +44,13 @@ public struct SimulatorCloneScanner: StorageScanner {
   /// As for Xcode’s build data: Careful waits three days, Balanced one, Aggressive none.
   static let idleDays = 3
 
-  struct DeviceList: Decodable {
+  private static let iso8601 = Date.ISO8601FormatStyle()
+
+  struct DeviceList: Decodable, Sendable {
     var devices: [String: [Device]]
   }
 
-  struct Device: Decodable {
+  struct Device: Decodable, Sendable {
     var udid: String
     var name: String
     var state: String?
@@ -59,12 +61,11 @@ public struct SimulatorCloneScanner: StorageScanner {
 
   public func scan(_ context: ScanContext) async -> [Finding] {
     guard !context.config.ignoredCategories.contains(.simulators), Shell.which("xcrun") != nil else { return [] }
-    var findings: [Finding] = []
-    for set in Self.sets {
-      if context.cancel.isCancelled { break }
-      findings += await scan(set, context)
+    let batches = await forEachConcurrently(Self.sets, limit: Self.sets.count) { set -> [Finding] in
+      guard !context.cancel.isCancelled else { return [] }
+      return await self.scan(set, context)
     }
-    return findings
+    return batches.flatMap { $0 }
   }
 
   private func scan(_ set: CloneSet, _ context: ScanContext) async -> [Finding] {
@@ -92,9 +93,8 @@ public struct SimulatorCloneScanner: StorageScanner {
       let measure = await context.measure([folder], checkingLibraries: false)
       guard measure.bytes >= Self.minimumBytes, !measure.cancelled else { return nil }
 
-      let dateParser = ISO8601DateFormatter()
       let running = (device.state ?? "Shutdown") != "Shutdown"
-      let lastBoot = device.lastBootedAt.flatMap { dateParser.date(from: $0) }
+      let lastBoot = device.lastBootedAt.flatMap { try? Self.iso8601.parse($0) }
       let lastUsed = [lastBoot, measure.newestModification].compactMap { $0 }.max()
       var blockers: [Blocker] = []
       if running { blockers.append(Blocker(.inUse, "This simulator is running.")) }

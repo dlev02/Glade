@@ -4,18 +4,25 @@ import Foundation
 /// What’s running right now, so a scan can tell which caches are in use.
 public struct RunningApps: Sendable {
   public var bundleIDs: Set<String>
-  public var processNames: Set<String>
+  public var processNames: Set<String> {
+    didSet { normalizedNames = Self.buildNormalizedNames(appNames: appNames, processNames: processNames) }
+  }
   /// Lowercased app names, for owners known only by the folder they write to.
-  public var appNames: Set<String>
+  public var appNames: Set<String> {
+    didSet { normalizedNames = Self.buildNormalizedNames(appNames: appNames, processNames: processNames) }
+  }
   /// Where each running program was started from, so a toolkit or runtime that’s
   /// running isn’t offered for removal.
   public var executablePaths: [String]
+  /// Precomputed normalised names of running apps and processes for fast prefix checks.
+  private var normalizedNames: [(normalized: String, display: String)]
 
   public init(bundleIDs: Set<String> = [], processNames: Set<String> = [], appNames: Set<String> = [], executablePaths: [String] = []) {
     self.bundleIDs = bundleIDs
     self.processNames = processNames
     self.appNames = appNames
     self.executablePaths = executablePaths
+    self.normalizedNames = Self.buildNormalizedNames(appNames: appNames, processNames: processNames)
   }
 
   public static func current() -> RunningApps {
@@ -25,12 +32,24 @@ public struct RunningApps: Sendable {
       if let name = app.localizedName { appNames.insert(name.lowercased()) }
       if let executable = app.executableURL?.lastPathComponent { processNames.insert(executable.lowercased()) }
     }
-    for name in ProcessNames.all() { processNames.insert(name.lowercased()) }
-    return RunningApps(bundleIDs: bundleIDs, processNames: processNames, appNames: appNames, executablePaths: InUse.executablePaths())
+    let snapshot = ProcessNames.snapshot()
+    for name in snapshot.names { processNames.insert(name.lowercased()) }
+    return RunningApps(bundleIDs: bundleIDs, processNames: processNames, appNames: appNames, executablePaths: snapshot.executablePaths)
   }
 
   private static func normalise(_ name: String) -> String {
     String(name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+  }
+
+  private static func buildNormalizedNames(appNames: Set<String>, processNames: Set<String>) -> [(normalized: String, display: String)] {
+    var result: [(normalized: String, display: String)] = []
+    for name in appNames.union(processNames) {
+      let candidate = normalise(name)
+      if candidate.count >= 4 {
+        result.append((candidate, name.capitalized))
+      }
+    }
+    return result
   }
 
   /// The running app or process that owns something, if any.
@@ -49,9 +68,8 @@ public struct RunningApps: Sendable {
     // treat the folder as in use when its name starts with a running app’s or tool’s name.
     if owner.bundleIDs.isEmpty || owner.bundleIDs.allSatisfy({ !$0.contains(".") }) {
       let folder = Self.normalise(owner.bundleIDs.first ?? owner.name)
-      for name in appNames.union(processNames) {
-        let candidate = Self.normalise(name)
-        if candidate.count >= 4, folder.hasPrefix(candidate) { return name.capitalized }
+      for entry in normalizedNames where folder.hasPrefix(entry.normalized) {
+        return entry.display
       }
     }
     return nil
@@ -59,22 +77,35 @@ public struct RunningApps: Sendable {
 }
 
 enum ProcessNames {
-  /// The names of every process this user can see.
-  static func all() -> [String] {
+  /// Names and executable paths of every process this user can see, gathered in a
+  /// single `proc_listallpids` pass.
+  static func snapshot() -> (names: [String], executablePaths: [String]) {
     let capacity = Int(proc_listallpids(nil, 0))
-    guard capacity > 0 else { return [] }
+    guard capacity > 0 else { return ([], []) }
     var pids = [pid_t](repeating: 0, count: capacity + 64)
     let filled = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-    guard filled > 0 else { return [] }
+    guard filled > 0 else { return ([], []) }
     var names: [String] = []
-    var buffer = [CChar](repeating: 0, count: 256)
+    names.reserveCapacity(filled)
+    var paths = Set<String>()
+    var nameBuffer = [CChar](repeating: 0, count: 256)
+    var pathBuffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     for pid in pids.prefix(filled) where pid > 0 {
-      let length = proc_name(pid, &buffer, UInt32(buffer.count))
-      if length > 0 {
-        names.append(String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+      let nameLength = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
+      if nameLength > 0 {
+        names.append(String(decoding: nameBuffer.prefix(Int(nameLength)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+      }
+      let pathLength = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+      if pathLength > 0 {
+        paths.insert(String(decoding: pathBuffer.prefix(Int(pathLength)).map { UInt8(bitPattern: $0) }, as: UTF8.self))
       }
     }
-    return names
+    return (names, paths.sorted())
+  }
+
+  /// The names of every process this user can see.
+  static func all() -> [String] {
+    snapshot().names
   }
 }
 
@@ -109,6 +140,7 @@ public struct ScanContext: Sendable {
   public let progress: @Sendable (ScanProgress) -> Void
   private let limiter: Limiter
   private let measureCache: MeasureCache
+  private let workingDirsCache: WorkingDirectoriesCache
 
   public init(
     config: GladeConfig, protection: Protection? = nil, home: String = NSHomeDirectory(),
@@ -125,36 +157,67 @@ public struct ScanContext: Sendable {
     self.progress = progress
     limiter = Limiter(concurrency)
     measureCache = MeasureCache()
+    workingDirsCache = WorkingDirectoriesCache()
+  }
+
+  /// Working directories of this user’s running processes, computed once per scan
+  /// and shared across scanners.
+  func workingDirectories() async -> [String] {
+    let limiter = self.limiter
+    return await workingDirsCache.get {
+      await limiter.acquire()
+      let result = await Task.detached(priority: .utility) {
+        WorkingDirectories.current()
+      }.value
+      await limiter.release()
+      return result
+    }
   }
 
   /// Measures paths off the main thread, a few at a time, at background priority.
   /// Identical single-path measurements within one scan are deduplicated so two
-  /// scanners never walk the same folder twice.
+  /// scanners never walk the same folder twice; multi-path calls fan out concurrently
+  /// through the same cache.
   /// - Parameter checkingLibraries: Pass false for places that hold libraries of their
   ///   own, so those are counted instead of flagged.
   public func measure(_ paths: [String], checkingLibraries: Bool = true) async -> Measure {
+    guard !paths.isEmpty else { return Measure() }
     if paths.count == 1 {
-      let key = MeasureCache.Key(path: paths[0], checkingLibraries: checkingLibraries)
-      let limiter = self.limiter
-      let protection: Protection? = checkingLibraries ? self.protection : nil
-      let cancel = self.cancel
-      return await measureCache.get(key) {
-        await limiter.acquire()
-        let result = await Task.detached(priority: .utility) {
-          DiskWalk.measure(paths, protection: protection) { cancel.isCancelled }
-        }.value
-        await limiter.release()
-        return result
-      }
+      return await measureOne(paths[0], checkingLibraries: checkingLibraries)
     }
-    await limiter.acquire()
+    var unique: [String] = []
+    var seen = Set<String>()
+    for path in paths where seen.insert(path).inserted { unique.append(path) }
+    if unique.count == 1 {
+      return await measureOne(unique[0], checkingLibraries: checkingLibraries)
+    }
+    return await withTaskGroup(of: Measure.self) { group in
+      for path in unique {
+        group.addTask {
+          await self.measureOne(path, checkingLibraries: checkingLibraries)
+        }
+      }
+      var total = Measure()
+      for await part in group {
+        total = total + part
+      }
+      return total
+    }
+  }
+
+  private func measureOne(_ path: String, checkingLibraries: Bool) async -> Measure {
+    let key = MeasureCache.Key(path: path, checkingLibraries: checkingLibraries)
+    let limiter = self.limiter
     let protection: Protection? = checkingLibraries ? self.protection : nil
     let cancel = self.cancel
-    let result = await Task.detached(priority: .utility) {
-      DiskWalk.measure(paths, protection: protection) { cancel.isCancelled }
-    }.value
-    await limiter.release()
-    return result
+    return await measureCache.get(key) {
+      await limiter.acquire()
+      let result = await Task.detached(priority: .utility) {
+        DiskWalk.measure([path], protection: protection) { cancel.isCancelled }
+      }.value
+      await limiter.release()
+      return result
+    }
   }
 
   /// Runs blocking file-system work at background priority, a few at a time.
@@ -212,6 +275,18 @@ actor MeasureCache {
     let task = Task { await compute() }
     tasks[key] = task
     return await task.value
+  }
+}
+
+/// Computes `WorkingDirectories.current()` at most once per scan and shares it across scanners.
+actor WorkingDirectoriesCache {
+  private var task: Task<[String], Never>?
+
+  func get(compute: @escaping @Sendable () async -> [String]) async -> [String] {
+    if let task { return await task.value }
+    let created = Task { await compute() }
+    task = created
+    return await created.value
   }
 }
 
@@ -308,13 +383,30 @@ public enum ScanEngine {
     // A finding that sits inside another one (a worktree’s node_modules) is still
     // offered, but its space is already counted by the one that contains it.
     // An app isn’t a container: its cache stays counted as space to free.
-    let roots = findings.filter { $0.category != .installedApps }.flatMap { finding in finding.paths.map { ($0 + "/", finding.id) } }
+    var ownersByPath: [String: [(order: Int, owner: String)]] = [:]
+    var rootOrder = 0
+    for finding in findings where finding.category != .installedApps {
+      for path in finding.paths where !path.isEmpty {
+        ownersByPath[path, default: []].append((rootOrder, finding.id))
+        rootOrder += 1
+      }
+    }
     for index in findings.indices where !findings[index].paths.isEmpty {
       let finding = findings[index]
-      let container = roots.first { root, owner in
-        owner != finding.id && !finding.paths.isEmpty && finding.paths.allSatisfy { $0.hasPrefix(root) }
+      let first = finding.paths[0]
+      var best: (order: Int, owner: String)?
+      PathContainment.forEachStrictAncestor(of: first) { ancestor in
+        guard let entries = ownersByPath[ancestor] else { return true }
+        if finding.paths.count > 1 {
+          let prefix = ancestor + "/"
+          guard finding.paths.dropFirst().allSatisfy({ $0.hasPrefix(prefix) }) else { return true }
+        }
+        for entry in entries where entry.owner != finding.id {
+          if best == nil || entry.order < best!.order { best = entry }
+        }
+        return true
       }
-      findings[index].within = container?.1
+      findings[index].within = best?.owner
     }
     findings.sort { $0.bytes > $1.bytes }
 

@@ -90,17 +90,60 @@ public enum Planner {
   /// inside another chosen one goes with it, so it is neither counted nor removed on
   /// its own. Every total and every count of items uses this one rule.
   public static func topLevel(_ ids: [String], in scan: ScanResult) -> [Finding] {
+    enum OwnerSlot {
+      case one(String)
+      case multiple
+
+      mutating func add(_ id: String) {
+        if case .one(let existing) = self, existing != id { self = .multiple }
+      }
+
+      func hasOther(than id: String) -> Bool {
+        switch self {
+        case .one(let existing): existing != id
+        case .multiple: true
+        }
+      }
+    }
+
     // Looked up by identifier once, rather than searching the scan for each one.
     let byID = Dictionary(scan.findings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let chosen = ids.compactMap { byID[$0] }
-    let roots = chosen.flatMap { finding in finding.paths.map { ($0 + "/", finding.id) } }
+    var rootOwners: [String: OwnerSlot] = [:]
     // An app takes its data folders with it, so one of them chosen as well (its cache)
     // goes with the app rather than on its own.
-    let appFolders = chosen.filter { $0.category == .installedApps }.flatMap { app in app.paths.dropFirst().map { ($0, app.id) } }
+    var appFolderOwners: [String: OwnerSlot] = [:]
+    for finding in chosen {
+      for path in finding.paths where !path.isEmpty {
+        if rootOwners[path] == nil {
+          rootOwners[path] = .one(finding.id)
+        } else {
+          rootOwners[path]?.add(finding.id)
+        }
+      }
+      if finding.category == .installedApps {
+        for folder in finding.paths.dropFirst() where !folder.isEmpty {
+          if appFolderOwners[folder] == nil {
+            appFolderOwners[folder] = .one(finding.id)
+          } else {
+            appFolderOwners[folder]?.add(finding.id)
+          }
+        }
+      }
+    }
     return chosen.filter { finding in
-      let nested = !finding.paths.isEmpty && finding.paths.allSatisfy { path in
-        roots.contains { root, owner in owner != finding.id && path.hasPrefix(root) }
-          || appFolders.contains { folder, owner in owner != finding.id && path == folder }
+      guard !finding.paths.isEmpty else { return true }
+      let nested = finding.paths.allSatisfy { path in
+        if appFolderOwners[path]?.hasOther(than: finding.id) == true { return true }
+        var insideRoot = false
+        PathContainment.forEachStrictAncestor(of: path) { ancestor in
+          if rootOwners[ancestor]?.hasOther(than: finding.id) == true {
+            insideRoot = true
+            return false
+          }
+          return true
+        }
+        return insideRoot
       }
       return !nested
     }
